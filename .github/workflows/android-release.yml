@@ -92,20 +92,37 @@ jobs:
             --bump "${{ github.event.inputs.bump || 'patch' }}" >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
 
-      - name: Decode release keystore
+      - name: Check signing secrets
+        id: signing
         env:
           KEYSTORE_B64: ${{ secrets.MANJUTALK_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.MANJUTALK_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.MANJUTALK_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.MANJUTALK_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          if [ -z "${KEYSTORE_B64:-}" ]; then
-            echo "::error::Secret MANJUTALK_KEYSTORE_BASE64 is not set"
-            exit 1
+          missing=""
+          [ -z "${KEYSTORE_B64:-}" ] && missing="$missing MANJUTALK_KEYSTORE_BASE64"
+          [ -z "${STORE_PASSWORD:-}" ] && missing="$missing MANJUTALK_STORE_PASSWORD"
+          [ -z "${KEY_ALIAS:-}" ] && missing="$missing MANJUTALK_KEY_ALIAS"
+          [ -z "${KEY_PASSWORD:-}" ] && missing="$missing MANJUTALK_KEY_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "::warning::Release signing is not configured; missing secrets:$missing"
+            echo "has=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### ⚠️ Signed APK not built"
+              echo "Missing repository secrets:$missing"
+              echo "See androidApp/README.md for the setup steps."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
           echo "$KEYSTORE_B64" | base64 -d > androidApp/release.jks
-          keytool -list -keystore androidApp/release.jks \
-            -storepass "${{ secrets.MANJUTALK_STORE_PASSWORD }}" | head -3
+          keytool -list -keystore androidApp/release.jks -storepass "$STORE_PASSWORD" | head -3
+          echo "has=true" >> "$GITHUB_OUTPUT"
+          echo "### 🔐 Keystore decoded" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build signed release APK
+        if: steps.signing.outputs.has == 'true'
         working-directory: androidApp
         env:
           MANJUTALK_KEYSTORE_FILE: release.jks
@@ -119,6 +136,7 @@ jobs:
           ./gradlew :app:assembleRelease --no-daemon --stacktrace
 
       - name: Verify signature
+        if: steps.signing.outputs.has == 'true'
         run: |
           set -euo pipefail
           APK=$(find androidApp/app/build/outputs/apk/release -name '*.apk' | head -1)
@@ -128,6 +146,7 @@ jobs:
           cp "$APK" "androidApp/app/build/outputs/apk/release/ManjuTalk-${{ steps.ver.outputs.version }}.apk"
 
       - name: Publish GitHub Release
+        if: steps.signing.outputs.has == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -142,10 +161,13 @@ jobs:
               --generate-notes \
               --latest
           fi
-          echo "### 📦 Published $TAG" >> "$GITHUB_STEP_SUMMARY"
-          echo "Signed APK: \`$(basename "$APK")\`" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### 📦 Published $TAG"
+            echo "Signed APK: \`$(basename "$APK")\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload workflow artifact
+        if: steps.signing.outputs.has == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: ManjuTalk-${{ steps.ver.outputs.version }}-apk

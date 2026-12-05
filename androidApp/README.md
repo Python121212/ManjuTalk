@@ -50,7 +50,9 @@ $ANDROID_HOME/build-tools/35.0.0/apksigner verify --print-certs app/build/output
 
 ## リリース
 
-`main` に push されると `.github/workflows/android-release.yml` が走り、
+`main` に push されると `.github/workflows/android-release.yml` が走ります。
+シークレットが未設定の場合は **警告だけ出して終了**（ワークフローは失敗しません）し、
+署名ビルド以降のステップがスキップされます。設定済みなら
 パッチバージョンを採番して **署名済み APK を GitHub Release に添付**します。
 手動実行（`workflow_dispatch`）では `bump` に `patch` / `minor` / `major`
 または具体的なバージョン（`0.2.0`）を指定できます。
