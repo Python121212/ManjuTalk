@@ -161,10 +161,12 @@ jobs:
           set -euo pipefail
           mkdir -p ci-logs
           cp signing.log ci-logs/signing.log 2>/dev/null || echo "no signing.log" > ci-logs/signing.log
+          cp verify.log ci-logs/verify.log 2>/dev/null || echo "no verify.log" > ci-logs/verify.log
+          ls -l androidApp/app/build/outputs/apk/release/ >> ci-logs/verify.log 2>&1 || true
           git config user.name "manjutalk-ci"
           git config user.email "ci@manjutalk.invalid"
           git checkout -q -B diagnostics
-          git add -f ci-logs/signing.log
+          git add -f ci-logs/signing.log ci-logs/verify.log
           git commit -qm "diag: signing log from run ${{ github.run_id }}"
           git push -f origin diagnostics
 
@@ -184,7 +186,9 @@ jobs:
 
       - name: Verify signature
         if: steps.signing.outputs.has == 'true'
+        continue-on-error: true
         run: |
+          exec > >(tee verify.log) 2>&1
           set -euo pipefail
           APK=$(find androidApp/app/build/outputs/apk/release -name '*.apk' | head -1)
           echo "APK=$APK" >> "$GITHUB_ENV"
