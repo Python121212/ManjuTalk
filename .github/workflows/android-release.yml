@@ -136,6 +136,7 @@ jobs:
           [ -z "${KEY_ALIAS:-}" ] && missing="$missing MANJUTALK_KEY_ALIAS"
           [ -z "${KEY_PASSWORD:-}" ] && missing="$missing MANJUTALK_KEY_PASSWORD"
           if [ -n "$missing" ]; then
+            echo "DEBUG missing=$missing b64len=${#KEYSTORE_B64} storlen=${#STORE_PASSWORD}"
             echo "::warning::Release signing is not configured; missing secrets:$missing"
             echo "has=false" >> "$GITHUB_OUTPUT"
             {
@@ -145,7 +146,7 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          echo "$KEYSTORE_B64" | base64 -d > androidApp/release.jks
+          echo "$KEYSTORE_B64" | base64 -d > androidApp/release.jks || { echo "DEBUG base64 decode failed"; exit 1; }
           keytool -list -keystore androidApp/release.jks -storepass "$STORE_PASSWORD" | head -3
           echo "has=true" >> "$GITHUB_OUTPUT"
           echo "### 🔐 Keystore decoded" >> "$GITHUB_STEP_SUMMARY"
