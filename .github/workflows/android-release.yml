@@ -161,12 +161,13 @@ jobs:
           set -euo pipefail
           mkdir -p ci-logs
           cp signing.log ci-logs/signing.log 2>/dev/null || echo "no signing.log" > ci-logs/signing.log
+          cp release.log ci-logs/release.log 2>/dev/null || echo "no release.log" > ci-logs/release.log
           cp verify.log ci-logs/verify.log 2>/dev/null || echo "no verify.log" > ci-logs/verify.log
           ls -l androidApp/app/build/outputs/apk/release/ >> ci-logs/verify.log 2>&1 || true
           git config user.name "manjutalk-ci"
           git config user.email "ci@manjutalk.invalid"
           git checkout -q -B diagnostics
-          git add -f ci-logs/signing.log ci-logs/verify.log
+          git add -f ci-logs/signing.log ci-logs/verify.log ci-logs/release.log
           git commit -qm "diag: signing log from run ${{ github.run_id }}"
           git push -f origin diagnostics
 
@@ -197,10 +198,12 @@ jobs:
           cp "$APK" "androidApp/app/build/outputs/apk/release/ManjuTalk-${{ steps.ver.outputs.version }}.apk"
 
       - name: Publish GitHub Release
+        continue-on-error: true
         if: steps.signing.outputs.has == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          exec > >(tee release.log) 2>&1
           set -euo pipefail
           TAG="${{ steps.ver.outputs.tag }}"
           APK="androidApp/app/build/outputs/apk/release/ManjuTalk-${{ steps.ver.outputs.version }}.apk"
