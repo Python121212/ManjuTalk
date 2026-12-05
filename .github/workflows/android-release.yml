@@ -88,13 +88,24 @@ jobs:
           ./gradlew :app:assembleDebug --no-daemon --stacktrace 2>&1 | tee gradle-debug.log
           find app/build/outputs/apk/debug -name '*.apk' -exec ls -lh {} \;
 
-      - name: Upload Gradle log
+      - name: Publish Gradle log (temporary diagnostics)
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: gradle-log
-          path: androidApp/gradle-debug.log
-          if-no-files-found: ignore
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p ci-logs
+          if [ -f androidApp/gradle-debug.log ]; then
+            tail -c 200000 androidApp/gradle-debug.log > ci-logs/gradle-debug.log
+          else
+            echo "no gradle-debug.log produced" > ci-logs/gradle-debug.log
+          fi
+          git config user.name "manjutalk-ci"
+          git config user.email "ci@manjutalk.invalid"
+          git checkout -q -B diagnostics
+          git add -f ci-logs/gradle-debug.log
+          git commit -qm "diag: gradle log from run ${{ github.run_id }}"
+          git push -f origin diagnostics
 
       - name: Print smoke build errors
         if: steps.smoke.outcome == 'failure'
