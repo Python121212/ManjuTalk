@@ -186,7 +186,8 @@ jobs:
           ./gradlew :app:assembleRelease --no-daemon --stacktrace
 
       - name: Verify signature
-        if: steps.signing.outputs.has == 'true'
+        if: always()
+        continue-on-error: true
         continue-on-error: true
         run: |
           exec > >(tee verify.log) 2>&1
@@ -199,7 +200,7 @@ jobs:
 
       - name: Publish GitHub Release
         continue-on-error: true
-        if: steps.signing.outputs.has == 'true'
+        if: always()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
