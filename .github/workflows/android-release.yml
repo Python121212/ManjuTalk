@@ -152,6 +152,15 @@ jobs:
           echo "has=true" >> "$GITHUB_OUTPUT"
           echo "### 🔐 Keystore decoded" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Show signing status
+        if: always()
+        run: |
+          if [ "${{ steps.signing.outputs.has }}" = "true" ]; then
+            echo "### 🔐 Release keystore ready" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### ⚠️ Release signing skipped (no keystore secrets)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Build signed release APK
         if: steps.signing.outputs.has == 'true'
         working-directory: androidApp
@@ -169,6 +178,7 @@ jobs:
       - name: Verify signature
         if: steps.signing.outputs.has == 'true'
         run: |
+          exec > >(tee verify.log) 2>&1
           set -euo pipefail
           APK=$(find androidApp/app/build/outputs/apk/release -name '*.apk' | head -1)
           echo "APK=$APK" >> "$GITHUB_ENV"
@@ -185,6 +195,7 @@ jobs:
           TAG="${{ steps.ver.outputs.tag }}"
           APK="androidApp/app/build/outputs/apk/release/ManjuTalk-${{ steps.ver.outputs.version }}.apk"
           if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "release exists"
             gh release upload "$TAG" "$APK" --clobber
           else
             gh release create "$TAG" "$APK" \
