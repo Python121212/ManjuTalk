@@ -14,7 +14,7 @@ androidApp/local.properties
 androidApp/keystore.properties
 *.jks
 *.keystore
-androidApp/src/main/python/manjutalk/
+androidApp/app/src/main/python/manjutalk/
 build/
 
 # local signing material

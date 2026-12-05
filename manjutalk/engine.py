@@ -20,7 +20,8 @@ from dataclasses import dataclass
 from typing import Optional
 
 import numpy as np
-from scipy.signal import lfilter
+
+from .dsp import lfilter
 
 from . import dsp
 from . import phonemes as P
@@ -215,7 +216,7 @@ def render(
 
     # whisper branch: noise driven through the same formants
     rng = np.random.default_rng(seed + 7)
-    whisper = lfilter([1.0, -1.0], [1.0], rng.standard_normal(n)) * tracks.whisper_env
+    whisper = lfilter([1.0, -1.0], [1.0], rng.standard_normal(n))[0] * tracks.whisper_env
     wy = whisper
     for k in range(5):
         res = dsp.Resonator(fs)
@@ -229,8 +230,8 @@ def render(
 
     # radiation characteristic (lip + wall) and gentle spectral tilt
     y = np.diff(y, prepend=y[:1])
-    y = lfilter([1.0], [1.0, -0.72], y)
-    y = lfilter([1.0, -0.35], [1.0], y)  # presence lift
+    y = lfilter([1.0], [1.0, -0.72], y)[0]
+    y = lfilter([1.0, -0.35], [1.0], y)[0]  # presence lift
 
     # level
     y = dsp.normalise(y, peak=0.9)

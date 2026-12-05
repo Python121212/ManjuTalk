@@ -1,7 +1,9 @@
 numpy>=1.24
-scipy>=1.10
 fastapi>=0.110
 uvicorn[standard]>=0.27
 janome>=0.5
 pytest>=8.0
 httpx>=0.27
+
+# optional: only used by the DSP parity test
+# scipy>=1.10

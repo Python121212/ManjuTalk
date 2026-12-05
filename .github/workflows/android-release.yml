@@ -69,28 +69,42 @@ jobs:
 
       - name: Unit tests (engine)
         run: |
-          python -m pip install --quiet numpy scipy fastapi uvicorn janome pytest httpx
+          python -m pip install --quiet numpy fastapi uvicorn janome pytest httpx
           python -m pytest tests -q
 
       - name: Prepare embedded Python sources
         run: python scripts/make_android_bundle.py
 
-      - name: Smoke build (debug APK, no signing secrets needed)
+      - name: Build debug APK (validates the Android build)
         id: smoke
-        continue-on-error: true
         working-directory: androidApp
         env:
           CHAQUOPY_BUILD_PYTHON: ${{ env.pythonLocation }}/bin/python3
           MANJUTALK_VERSION: "0.0.0-smoke"
           MANJUTALK_VERSION_CODE: "1"
         run: |
-          ./gradlew :app:assembleDebug --no-daemon --stacktrace
+          set -o pipefail
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace 2>&1 | tee gradle-debug.log
           find app/build/outputs/apk/debug -name '*.apk' -exec ls -lh {} \;
 
-      - name: Print smoke build errors
+      - name: Publish Gradle log (on failure)
         if: steps.smoke.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          echo "### ❌ Debug APK build failed on first attempt" >> "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          mkdir -p ci-logs
+          if [ -f androidApp/gradle-debug.log ]; then
+            tail -c 200000 androidApp/gradle-debug.log > ci-logs/gradle-debug.log
+          else
+            echo "no gradle-debug.log produced" > ci-logs/gradle-debug.log
+          fi
+          git config user.name "manjutalk-ci"
+          git config user.email "ci@manjutalk.invalid"
+          git checkout -q -B diagnostics
+          git add -f ci-logs/gradle-debug.log
+          git commit -qm "diag: gradle log from run ${{ github.run_id }}"
+          git push -f origin diagnostics
 
       - name: Work out version
         id: ver
