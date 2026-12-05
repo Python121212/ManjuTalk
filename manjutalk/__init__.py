@@ -3,7 +3,7 @@
 Design goals
 ------------
 * **Own synthesis core**: a source–filter (Klatt-style) formant synthesizer
-  implemented with numpy/scipy, no external TTS engine required.
+  implemented with NumPy only (no SciPy, so the same code runs on Android).
 * **VOICEVOX-flavoured expression**: character voice profiles plus
   emotion styles that reshape pitch range, tempo, timbre and breathiness.
 * **AquesTalk-flavoured control**: a compact symbol layer

@@ -91,8 +91,9 @@ chaquopy {
             ?: "/usr/bin/python3"
         buildPython(localPython)
         pip {
+            // numpy only: scipy has no Android wheels, so the engine ships a
+            // pure-NumPy IIR implementation (manjutalk/dsp.py).
             install("numpy")
-            install("scipy")
         }
     }
     sourceSets {
