@@ -129,7 +129,7 @@ jobs:
         run: |
           exec > >(tee signing.log) 2>&1
           set -euo pipefail
-          set -a; . ../ci-env.env; set +a
+          set -a; . androidApp/ci-env.env; set +a
           KEY_ALIAS=manjutalk
           KEY_PASSWORD="$STORE_PASSWORD"
           missing=""
