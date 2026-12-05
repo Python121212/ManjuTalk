@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ManjuTalk — ゆっくりボイス作成スタジオ</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span class="logo">🥮</span>
+    <div>
+      <h1>ManjuTalk</h1>
+      <p class="sub">VOICEVOX の表現力 × AquesTalk の記号制御 — 自前フォルマント音声合成</p>
+    </div>
+  </div>
+  <div class="status" id="status">接続中…</div>
+</header>
+
+<main>
+  <section class="panel editor">
+    <label class="label" for="text">テキスト（漢字・かな・記号OK）</label>
+    <textarea id="text" spellcheck="false">こんにちは、まんじゅうトークです。^きょうは//いい天気ですね！</textarea>
+
+    <div class="symbols">
+      <span>記号:</span>
+      <button data-ins="^">^ アクセント核</button>
+      <button data-ins="_">_ 無声化</button>
+      <button data-ins="*">* 強調</button>
+      <button data-ins="~">~ 伸ばす</button>
+      <button data-ins="/">/ 小休止</button>
+      <button data-ins="//">// 大休止</button>
+      <button data-ins="|">| 区切り</button>
+      <button data-ins="[3]">[n] 無音</button>
+    </div>
+
+    <details class="reading">
+      <summary>読み・音素を確認</summary>
+      <div id="analysis" class="mono">—</div>
+    </details>
+
+    <div class="row">
+      <button id="play" class="primary">▶ 再生</button>
+      <button id="stop">■ 停止</button>
+      <button id="download">⭳ WAV保存</button>
+      <span id="duration" class="mono"></span>
+    </div>
+
+    <div class="scrub">
+      <canvas id="wave" height="90"></canvas>
+      <canvas id="pitch" height="110"></canvas>
+      <div class="legend"><span class="dot hi"></span>アクセント核 <span class="dot low"></span>区切り</div>
+    </div>
+  </section>
+
+  <aside class="panel controls">
+    <div class="group">
+      <h2>声（キャラクター）</h2>
+      <select id="voice"></select>
+      <p id="voice-desc" class="hint"></p>
+    </div>
+
+    <div class="group">
+      <h2>感情スタイル</h2>
+      <div id="styles" class="chips"></div>
+      <p id="style-desc" class="hint"></p>
+    </div>
+
+    <div class="group sliders">
+      <h2>調整</h2>
+      <label>速さ <output id="speed-out">1.00</output>
+        <input id="speed" type="range" min="0.4" max="2.0" step="0.02" value="1">
+      </label>
+      <label>高さ <output id="pitch-out">1.00</output>
+        <input id="pitch" type="range" min="0.6" max="1.5" step="0.01" value="1">
+      </label>
+      <label>抑揚 <output id="intonation-out">1.00</output>
+        <input id="intonation" type="range" min="0" max="2" step="0.02" value="1">
+      </label>
+      <label>息っぽさ <output id="breath-out">自動</output>
+        <input id="breath" type="range" min="0" max="1.2" step="0.02" value="0">
+      </label>
+      <label>音量 <output id="volume-out">1.00</output>
+        <input id="volume" type="range" min="0.2" max="1.6" step="0.02" value="1">
+      </label>
+    </div>
+  </aside>
+</main>
+
+<footer>
+  <span>ManjuTalk v0.1 — フォルマント合成エンジンをゼロから実装</span>
+  <span id="timing" class="mono"></span>
+</footer>
+<audio id="player"></audio>
+<script src="/static/app.js"></script>
+</body>
+</html>
