@@ -5,3 +5,17 @@ __pycache__/
 out/
 *.wav
 .DS_Store
+
+# Android
+androidApp/.gradle/
+androidApp/app/build/
+androidApp/build/
+androidApp/local.properties
+androidApp/keystore.properties
+*.jks
+*.keystore
+androidApp/src/main/python/manjutalk/
+build/
+
+# local signing material
+.signing/

@@ -141,3 +141,41 @@ curl -X POST localhost:8000/api/synthesize \
 ## ライセンス
 
 MIT（コード）。音声はすべて合成であり、既存話者の音声データは含みません。
+
+---
+
+## Android アプリ（APK）
+
+スマホ向けに、同じエンジンを組み込んだネイティブ UI を用意しています。
+
+- `androidApp/` — Java 製 UI（Chaquopy で `manjutalk/` を同梱、完全オフライン）
+- 署名済み APK は **GitHub Releases** に公開
+- `main` への push で自動ビルド＆リリース（`.github/workflows/android-release.yml`）
+
+```bash
+# Python ソースのバンドル（janome 抜き・かな専用フロントエンド）
+python3 scripts/make_android_bundle.py
+
+# ローカルで署名付き APK
+JAVA_HOME=/path/to/jdk17 ANDROID_HOME=/path/to/sdk ./scripts/build_apk_signed.sh
+```
+
+### 署名の準備（初回のみ）
+
+keystore はリポジトリに含めません。生成したら以下の 4 つをリポジトリシークレットに登録します:
+
+| Secret | 内容 |
+| --- | --- |
+| `MANJUTALK_KEYSTORE_BASE64` | keystore の base64 |
+| `MANJUTALK_STORE_PASSWORD` | keystore パスワード |
+| `MANJUTALK_KEY_ALIAS` | 鍵エイリアス |
+| `MANJUTALK_KEY_PASSWORD` | 鍵パスワード |
+
+```bash
+keytool -genkeypair -storetype PKCS12 -keystore manjutalk-release.jks \
+  -alias manjutalk -keyalg RSA -keysize 4096 -validity 10000 \
+  -dname "CN=ManjuTalk, O=ManjuTalk, C=JP"
+./scripts/print_signing_setup.sh manjutalk-release.jks manjutalk <storepass> <keypass>
+```
+
+詳細は [androidApp/README.md](androidApp/README.md) を参照してください。
