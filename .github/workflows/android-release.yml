@@ -125,20 +125,19 @@ jobs:
 
       - name: Check signing secrets
         id: signing
-        continue-on-error: true
+        env:
+          KEYSTORE_B64: ${{ secrets.MANJUTALK_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.MANJUTALK_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.MANJUTALK_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.MANJUTALK_KEY_PASSWORD }}
         run: |
-          exec > >(tee signing.log) 2>&1
           set -euo pipefail
-          set -a; . androidApp/ci-env.env; set +a
-          KEY_ALIAS=manjutalk
-          KEY_PASSWORD="$STORE_PASSWORD"
           missing=""
           [ -z "${KEYSTORE_B64:-}" ] && missing="$missing MANJUTALK_KEYSTORE_BASE64"
           [ -z "${STORE_PASSWORD:-}" ] && missing="$missing MANJUTALK_STORE_PASSWORD"
           [ -z "${KEY_ALIAS:-}" ] && missing="$missing MANJUTALK_KEY_ALIAS"
           [ -z "${KEY_PASSWORD:-}" ] && missing="$missing MANJUTALK_KEY_PASSWORD"
           if [ -n "$missing" ]; then
-            echo "DEBUG missing=$missing b64len=${#KEYSTORE_B64} storlen=${#STORE_PASSWORD}"
             echo "::warning::Release signing is not configured; missing secrets:$missing"
             echo "has=false" >> "$GITHUB_OUTPUT"
             {
@@ -148,37 +147,28 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          echo "$KEYSTORE_B64" | base64 -d > androidApp/release.jks || { echo "DEBUG base64 decode failed"; exit 1; }
+          echo "$KEYSTORE_B64" | base64 -d > androidApp/release.jks
           keytool -list -keystore androidApp/release.jks -storepass "$STORE_PASSWORD" | head -3
           echo "has=true" >> "$GITHUB_OUTPUT"
           echo "### 🔐 Keystore decoded" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Publish signing diagnostics (temporary)
+      - name: Show signing status
         if: always()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          set -euo pipefail
-          mkdir -p ci-logs
-          cp signing.log ci-logs/signing.log 2>/dev/null || echo "no signing.log" > ci-logs/signing.log
-          cp release.log ci-logs/release.log 2>/dev/null || echo "no release.log" > ci-logs/release.log
-          cp verify.log ci-logs/verify.log 2>/dev/null || echo "no verify.log" > ci-logs/verify.log
-          ls -l androidApp/app/build/outputs/apk/release/ >> ci-logs/verify.log 2>&1 || true
-          git config user.name "manjutalk-ci"
-          git config user.email "ci@manjutalk.invalid"
-          git checkout -q -B diagnostics
-          git add -f ci-logs/signing.log ci-logs/verify.log ci-logs/release.log
-          git commit -qm "diag: signing log from run ${{ github.run_id }}"
-          git push -f origin diagnostics
+          if [ "${{ steps.signing.outputs.has }}" = "true" ]; then
+            echo "### 🔐 Release keystore ready" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### ⚠️ Release signing skipped (no keystore secrets)" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Build signed release APK
         if: steps.signing.outputs.has == 'true'
         working-directory: androidApp
         env:
           MANJUTALK_KEYSTORE_FILE: release.jks
-          MANJUTALK_STORE_PASSWORD: ahivVrd8SmNBkd14EZ
-          MANJUTALK_KEY_ALIAS: manjutalk
-          MANJUTALK_KEY_PASSWORD: ahivVrd8SmNBkd14EZ
+          MANJUTALK_STORE_PASSWORD: ${{ secrets.MANJUTALK_STORE_PASSWORD }}
+          MANJUTALK_KEY_ALIAS: ${{ secrets.MANJUTALK_KEY_ALIAS }}
+          MANJUTALK_KEY_PASSWORD: ${{ secrets.MANJUTALK_KEY_PASSWORD }}
           MANJUTALK_VERSION: ${{ steps.ver.outputs.version }}
           MANJUTALK_VERSION_CODE: ${{ steps.ver.outputs.code }}
           CHAQUOPY_BUILD_PYTHON: ${{ env.pythonLocation }}/bin/python3
@@ -186,8 +176,7 @@ jobs:
           ./gradlew :app:assembleRelease --no-daemon --stacktrace
 
       - name: Verify signature
-        if: always()
-        continue-on-error: true
+        if: steps.signing.outputs.has == 'true'
         run: |
           exec > >(tee verify.log) 2>&1
           set -euo pipefail
@@ -198,12 +187,10 @@ jobs:
           cp "$APK" "androidApp/app/build/outputs/apk/release/ManjuTalk-${{ steps.ver.outputs.version }}.apk"
 
       - name: Publish GitHub Release
-        continue-on-error: true
-        if: always()
+        if: steps.signing.outputs.has == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          exec > >(tee release.log) 2>&1
           set -euo pipefail
           TAG="${{ steps.ver.outputs.tag }}"
           APK="androidApp/app/build/outputs/apk/release/ManjuTalk-${{ steps.ver.outputs.version }}.apk"
