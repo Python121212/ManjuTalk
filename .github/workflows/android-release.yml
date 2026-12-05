@@ -75,6 +75,16 @@ jobs:
       - name: Prepare embedded Python sources
         run: python scripts/make_android_bundle.py
 
+      - name: Smoke build (debug APK, no signing secrets needed)
+        working-directory: androidApp
+        env:
+          CHAQUOPY_BUILD_PYTHON: ${{ env.pythonLocation }}/bin/python3
+          MANJUTALK_VERSION: "0.0.0-smoke"
+          MANJUTALK_VERSION_CODE: "1"
+        run: |
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace
+          find app/build/outputs/apk/debug -name '*.apk' -exec ls -lh {} \;
+
       - name: Work out version
         id: ver
         env:
