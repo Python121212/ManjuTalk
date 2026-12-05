@@ -84,8 +84,17 @@ jobs:
           MANJUTALK_VERSION: "0.0.0-smoke"
           MANJUTALK_VERSION_CODE: "1"
         run: |
-          ./gradlew :app:assembleDebug --no-daemon --stacktrace
+          set -o pipefail
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace 2>&1 | tee gradle-debug.log
           find app/build/outputs/apk/debug -name '*.apk' -exec ls -lh {} \;
+
+      - name: Upload Gradle log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-log
+          path: androidApp/gradle-debug.log
+          if-no-files-found: ignore
 
       - name: Print smoke build errors
         if: steps.smoke.outcome == 'failure'
