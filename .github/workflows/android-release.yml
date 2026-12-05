@@ -188,7 +188,6 @@ jobs:
       - name: Verify signature
         if: always()
         continue-on-error: true
-        continue-on-error: true
         run: |
           exec > >(tee verify.log) 2>&1
           set -euo pipefail
