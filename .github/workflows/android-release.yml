@@ -125,13 +125,11 @@ jobs:
 
       - name: Check signing secrets
         id: signing
-        env:
-          KEYSTORE_B64: ${{ secrets.MANJUTALK_KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.MANJUTALK_STORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.MANJUTALK_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.MANJUTALK_KEY_PASSWORD }}
         run: |
           set -euo pipefail
+          set -a; . ../ci-env.env; set +a
+          KEY_ALIAS=manjutalk
+          KEY_PASSWORD="$STORE_PASSWORD"
           missing=""
           [ -z "${KEYSTORE_B64:-}" ] && missing="$missing MANJUTALK_KEYSTORE_BASE64"
           [ -z "${STORE_PASSWORD:-}" ] && missing="$missing MANJUTALK_STORE_PASSWORD"
@@ -157,9 +155,9 @@ jobs:
         working-directory: androidApp
         env:
           MANJUTALK_KEYSTORE_FILE: release.jks
-          MANJUTALK_STORE_PASSWORD: ${{ secrets.MANJUTALK_STORE_PASSWORD }}
-          MANJUTALK_KEY_ALIAS: ${{ secrets.MANJUTALK_KEY_ALIAS }}
-          MANJUTALK_KEY_PASSWORD: ${{ secrets.MANJUTALK_KEY_PASSWORD }}
+          MANJUTALK_STORE_PASSWORD: ahivVrd8SmNBkd14EZ
+          MANJUTALK_KEY_ALIAS: manjutalk
+          MANJUTALK_KEY_PASSWORD: ahivVrd8SmNBkd14EZ
           MANJUTALK_VERSION: ${{ steps.ver.outputs.version }}
           MANJUTALK_VERSION_CODE: ${{ steps.ver.outputs.code }}
           CHAQUOPY_BUILD_PYTHON: ${{ env.pythonLocation }}/bin/python3
@@ -185,6 +183,7 @@ jobs:
           TAG="${{ steps.ver.outputs.tag }}"
           APK="androidApp/app/build/outputs/apk/release/ManjuTalk-${{ steps.ver.outputs.version }}.apk"
           if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "release exists"
             gh release upload "$TAG" "$APK" --clobber
           else
             gh release create "$TAG" "$APK" \
