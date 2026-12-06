@@ -79,11 +79,11 @@ object Dsp {
         "p" to ConsonantTarget(55f, vowel("a"), voicing = 0f, closure = 0.90f, frication = 0.30f, fricCenter = 1500f, fricBw = 1200f),
         "b" to ConsonantTarget(45f, vowel("a"), voicing = 0.30f, closure = 0.60f, frication = 0.22f, fricCenter = 1300f, fricBw = 1100f, nasal = 0.22f),
         // 破擦音
-        "c" to ConsonantTarget(62f, vowel("i"), voicing = 0f, closure = 0.55f, frication = 0.62f, fricCenter = 3400f, fricBw = 1900f),
+        "c" to ConsonantTarget(62f, vowel("i"), voicing = 0f, closure = 0.62f, frication = 0.70f, fricCenter = 4200f, fricBw = 1700f),
         "j" to ConsonantTarget(60f, vowel("i"), voicing = 0.30f, closure = 0.45f, frication = 0.55f, fricCenter = 3000f, fricBw = 1700f),
         "z" to ConsonantTarget(65f, vowel("u"), voicing = 0.35f, frication = 0.60f, fricCenter = 4200f, fricBw = 2200f),
         // 摩擦音
-        "s" to ConsonantTarget(72f, vowel("i"), voicing = 0f, frication = 0.70f, fricCenter = 5800f, fricBw = 2400f),
+        "s" to ConsonantTarget(105f, vowel("i"), voicing = 0f, frication = 0.90f, fricCenter = 6200f, fricBw = 2500f),
         "f" to ConsonantTarget(75f, vowel("u"), voicing = 0f, frication = 0.55f, fricCenter = 2600f, fricBw = 2400f),
         "h" to ConsonantTarget(65f, vowel("a"), voicing = 0.10f, aspiration = 0.75f, frication = 0.28f, fricCenter = 1800f, fricBw = 2400f),
         // 鼻音
@@ -228,9 +228,17 @@ object Dsp {
         // 摩擦音は母音より小さめに（targetRms / maxGain で持ち上げを制限）。
         // 立ち上がり/立ち下がりを滑らかにしないと、オン/オフの段差が
         // クリック（「プスッ」）として聞こえる。
+        //
+        // g**0.7 で「小さい区間」を持ち上げる。g をそのまま掛けると、
+        // エンベロープの裾では実質無音になり摩擦音が短く切れて、
+        // 「し」が破擦音「ち」のように聞こえる。
         val fricEnv = smoothFrames(frication, 3)
-        val fricGain2 = FloatArray(n) { fricEnv[it] * power[it] }
-        val fric = applyNoiseFilter(noise, fricGain2, fricCenter, fricBw, power, sr, hop,
+        val fricGain2 = FloatArray(n) {
+            Math.pow(minOf(fricEnv[it] * power[it], 1.5f).toDouble().coerceAtLeast(0.0), 0.7).toFloat()
+        }
+        // 中心周波数・帯域も滑らかに（段差があるとバンドが飛んでクリックになる）
+        val fric = applyNoiseFilter(noise, fricGain2,
+            smoothFrames(fricCenter, 3), smoothFrames(fricBw, 3), power, sr, hop,
             targetRms = 0.10f, maxGain = 0.75f)
 
         // ---- 息成分（有声源の振幅変調。周期性を壊さない）

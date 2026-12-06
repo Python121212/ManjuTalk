@@ -83,15 +83,15 @@ CONSONANTS: dict[str, tuple[float, FormantTarget]] = {
     "b": _C(45, formants=VOWEL_FORMANTS["a"], voicing=0.30, closure=0.60, frication=0.22,
             fric_center=1300, fric_bw=1100, nasal=0.22),
     # 破擦音
-    "c": _C(62, formants=VOWEL_FORMANTS["i"], voicing=0.0, closure=0.55, frication=0.62,
-            fric_center=3400, fric_bw=1900),
+    "c": _C(62, formants=VOWEL_FORMANTS["i"], voicing=0.0, closure=0.62, frication=0.70,
+            fric_center=4200, fric_bw=1700),
     "j": _C(60, formants=VOWEL_FORMANTS["i"], voicing=0.30, closure=0.45, frication=0.55,
             fric_center=3000, fric_bw=1700),
     "z": _C(65, formants=VOWEL_FORMANTS["u"], voicing=0.35, frication=0.60,
             fric_center=4200, fric_bw=2200),
     # 摩擦音
-    "s": _C(72, formants=VOWEL_FORMANTS["i"], voicing=0.0, frication=0.70,
-            fric_center=5800, fric_bw=2400),
+    "s": _C(105, formants=VOWEL_FORMANTS["i"], voicing=0.0, frication=0.90,
+            fric_center=6200, fric_bw=2500),
     "f": _C(75, formants=VOWEL_FORMANTS["u"], voicing=0.0, frication=0.55,
             fric_center=2600, fric_bw=2400),
     "h": _C(65, formants=VOWEL_FORMANTS["a"], voicing=0.10, aspiration=0.75,
@@ -256,8 +256,15 @@ def synthesize(p: Params, seed: int = 0) -> np.ndarray:
     # さらに立ち上がり/立ち下がりを滑らかにしないと、オン/オフの段差が
     # クリック（「プスッ」）として聞こえる。
     fric_env = _smooth_frames(frication, 3)
-    out_fric = _apply_noise_filter(noise, fric_env * power, fric_center, fric_bw, sr, hop,
-                                   target_rms=0.10, max_gain=0.75)
+    # g**0.7 で「小さい区間」を持ち上げる。g をそのまま掛けると、
+    # エンベロープの裾（g≈0.05）では実質無音になり、摩擦音が短く切れて
+    # 「し」が破擦音「ち」のように聞こえる。
+    fric_gain = np.power(np.clip(fric_env * power, 0.0, 1.5), 0.7)
+    # 中心周波数・帯域も滑らかに（段差があるとバンドが飛んでクリックになる）
+    out_fric = _apply_noise_filter(noise, fric_gain,
+                                   _smooth_frames(fric_center, 3),
+                                   _smooth_frames(fric_bw, 3),
+                                   sr, hop, target_rms=0.10, max_gain=0.75)
 
     # ---- 息成分（breathiness）
     # ノイズを足すと周期性が壊れて「かすれ声」になるので、
