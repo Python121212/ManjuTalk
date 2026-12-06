@@ -368,9 +368,10 @@ class YukkuriTtsTest {
         for (vowel in listOf("さ", "し", "す", "ちゃ")) {
             val wave = YukkuriTts.synthesize(vowel + "ーーー", voice = "reimu")
             val head = wave.copyOfRange(0, minOf(wave.size, 11025 / 4))
+            // bandEnergyRatio は % を返す
             val hiss = bandEnergyRatio(head, 4000f, 8000f)
-            report("hiss $vowel = %.1f%%".format(hiss * 100))
-            assertTrue("子音のヒスが強すぎる（$vowel）: %.1f%%".format(hiss * 100), hiss < 0.30)
+            report("hiss $vowel = %.1f%%".format(hiss))
+            assertTrue("子音のヒスが強すぎる（$vowel）: %.1f%%".format(hiss), hiss < 30.0)
         }
     }
 
