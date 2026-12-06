@@ -14,7 +14,7 @@ class YukkuriTtsTest {
 
     /** CI で見えるように診断値を注釈として出す。 */
     private fun report(msg: String) {
-        println("::error::DIAG $msg")
+        println("::notice::DIAG $msg")
     }
 
     // ---------------------------------------------------------------- 解析
@@ -234,7 +234,7 @@ class YukkuriTtsTest {
             speed = 0.8f, pitch = -2f, sr = 22050,
         )
         report("marisa frames=%d (python 313)".format(pm.frameCount))
-        assertTrue("フレーム数（まりさ）: ${pm.frameCount}", abs(pm.frameCount - 313) <= 3)
+        assertEquals("フレーム数（まりさ）が Python 版と一致", 313, pm.frameCount)
         var sm = 0.0
         var cm = 0
         for (v in pm.f0) if (v > 0f) { sm += v; cm++ }
