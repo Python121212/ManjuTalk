@@ -332,13 +332,23 @@ def _plan_frames(moras: list[Mora], utt: Utterance, vp: VoiceProfile,
                 # 子音のフォルマントは後続母音へ寄せる（調音結合）
                 cf = _blend_formants(tgt.formants, vowel_f, 0.35)
                 # 破裂音：前半は閉鎖、後半にバースト
+                # 摩擦音（s/z/c など closure が小さいもの）は「無音＋摩擦」にしない。
+                # 同じ扱いにすると「無音 → 破裂 → 摩擦」という破擦音の構造になり、
+                # 「し」が「ち」に聞こえる（実際そうなっていた）。
+                is_fricative = tgt.closure < 0.30
                 for k in range(n):
                     frac = k / max(1, n - 1)
-                    is_burst = frac > 0.55
-                    vo = tgt.voicing
-                    fr = tgt.frication if is_burst else 0.0
+                    if is_fricative:
+                        # 立ち上がりから摩擦が始まり、母音へなめらかに移る
+                        fr = tgt.frication * min(1.0, 0.45 + 0.55 * frac)
+                        cl = 0.0
+                        vo = tgt.voicing
+                    else:
+                        is_burst = frac > 0.55
+                        vo = tgt.voicing
+                        fr = tgt.frication if is_burst else 0.0
+                        cl = tgt.closure * (1.0 - frac) if not is_burst else 0.0
                     asp = tgt.aspiration * (0.4 + 0.6 * frac)
-                    cl = tgt.closure * (1.0 - frac) if not is_burst else 0.0
                     p = (1.0 - cl) * (vo if vo > 0 else 0.0) * pw
                     plans.append(dict(start=0, frames=1, f0=f0v,
                                       power=max(0.12 * pw, p),
