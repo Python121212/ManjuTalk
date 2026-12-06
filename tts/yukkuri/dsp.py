@@ -284,10 +284,23 @@ def synthesize(p: Params, seed: int = 0) -> np.ndarray:
     # target_rms は「gain=1 のときの摩擦音の音量」。0.06 程度が母音と同程度になる。
     # 以前 0.075 にしていたが、正規化で 6 倍近く持ち上げられて摩擦音が
     # 母音の 2 倍の音量になり、「し」が破擦音「ち」のように聞こえていた。
-    out_fric = _apply_noise_filter(noise, fric_gain,
-                                   _smooth_frames(fric_center, 3),
-                                   _smooth_frames(fric_bw, 3),
-                                   sr, hop)
+    fc_s = _smooth_frames(fric_center, 3)
+    fb_s = _smooth_frames(fric_bw, 3)
+    out_fric = _apply_noise_filter(noise, fric_gain, fc_s, fb_s, sr, hop)
+    # 帯域の中心が高いほど可聴帯域(500-4kHz)に入る割合が下がる。
+    # 中心 4400Hz は 30%、3400Hz は 82% なので、可聴帯域で揃えると
+    # 「さ」だけ 2.7 倍大きく聞こえていた。
+    # 全帯域で同じ音量になるよう、可聴帯域比のぶんだけ持ち上げる。
+    _aud = out_fric
+    _seg_i = int(len(_aud) * 0.05)
+    _seg = _aud[_seg_i:_seg_i + 4096]
+    if len(_seg) >= 2048:
+        _X = np.abs(np.fft.rfft(_seg * np.hanning(len(_seg)))) ** 2
+        _fr = np.fft.rfftfreq(len(_seg), 1.0 / sr)
+        _tot = float(_X.sum()) + 1e-12
+        _ratio = float(_X[(_fr >= 500.0) & (_fr < 4000.0)].sum()) / _tot
+        if _ratio > 0.05:
+            out_fric = out_fric / np.sqrt(_ratio)
     # 摩擦音の音量は「gain=1 で合成したときの実測 RMS」を基準に決める。
     # フレームごとの正規化は窓の重なりで誤差が出て、窓長が変わると音量が
     # 大きくずれるため、実際に合成した波形から測る。
@@ -305,15 +318,20 @@ def synthesize(p: Params, seed: int = 0) -> np.ndarray:
             else:
                 core = active
             cur = _band_rms(out_fric, core, sr, 500.0, 4000.0) + 1e-9
-            # 基準：有声フレームの可聴帯域 RMS の中央値（母音に依存しない）
+            # 基準：有声フレームの可聴帯域 RMS の中央値
             voiced_mask = (power > 0.3 * max(1e-6, float(np.max(power)))) & (fric_env_s < 0.05)
             if np.count_nonzero(voiced_mask) > sr // 20:
                 ref = _band_rms(out_voiced, voiced_mask, sr, 500.0, 4000.0) + 1e-9
             else:
                 ref = _band_rms(out_voiced, None, sr, 500.0, 4000.0) + 1e-9
             if cur > 1e-6 and ref > 1e-6:
-                # 摩擦音は母音の 0.9 倍まで（人間の /s/ は 0.5〜0.8 倍）
-                out_fric = out_fric * float(np.clip(target_fric_ratio * ref / cur, 0.25, 6.0))
+                # 摩擦音は母音の target_fric_ratio 倍に合わせる。
+                # 以前は増幅を 6 倍で頭打ちにしていたため、ノイズ成分が
+                # 有声成分の 279 倍になり、最終段のピーク正規化で母音が
+                # 0.012 まで潰れていた（子音のある音は母音がほぼ無音）。
+                # 下限も 0.05 まで許して、必ず有声成分の近くに収める。
+                ratio = target_fric_ratio * ref / cur
+                out_fric = out_fric * float(np.clip(ratio, 0.5, 300.0))
 
     # ---- 息成分（breathiness）
     # ノイズを足すと周期性が壊れて「かすれ声」になるので、
@@ -345,8 +363,18 @@ def synthesize(p: Params, seed: int = 0) -> np.ndarray:
     # 軽いサチュレーションとハイパスで「ゆっくり」らしい張りを出す
     y = np.tanh(y * 1.4) * 0.85
     y = _highpass(y, sr, 70.0)
-    peak = np.max(np.abs(y)) or 1.0
-    return (y / peak * 0.92).astype(np.float32)
+    # 最終ゲインは「有声部の RMS」で決める。全体のピークで正規化すると
+    # 摩擦音やバーストの尖ったピークに引っ張られ、母音が小さくなる
+    # （子音のある音だけ母音が 1/40 に潰れていた）。
+    # ピークが 0.98 を超える場合だけ、はみ出さないよう追加で抑える。
+    voiced = power > 0.25
+    if np.count_nonzero(voiced) > sr // 50:
+        rms_v = float(np.sqrt((y[voiced] ** 2).mean())) + 1e-9
+        y = y * (0.28 / rms_v)
+    peak = float(np.max(np.abs(y)))
+    if peak > 0.98:
+        y = y * (0.98 / peak)
+    return y.astype(np.float32)
 
 
 def _glottal_wave(phase: np.ndarray, sr: int, f0: np.ndarray) -> np.ndarray:
@@ -397,7 +425,34 @@ def _glottal_wave(phase: np.ndarray, sr: int, f0: np.ndarray) -> np.ndarray:
         hi = min(len(imp), base + taps)
         if hi > lo:
             imp[lo:hi] += kern[lo - base:hi - base]
-    return imp[taps:taps + n]
+    imp = imp[taps:taps + n]
+
+    # 声門波のスペクトル傾斜（-12dB/oct 程度）を与える。
+    # 生のインパルス列はピーク/RMS が 10〜16 もあり、クリックの連続＝
+    # 「カチカチ」という耳障りなノイズとして全体に乗る。
+    # 200Hz の 3 次ローパスで 2.0 程度まで滑らかになり、
+    # AquesTalk のようなパルス音源の響きに近づく。
+    out = _lowpass(_lowpass(_lowpass(imp, sr, 200.0), sr, 200.0), sr, 200.0)
+    # ローパスで振幅が 1/57 まで落ちる。ノイズ成分と同じ土俵で
+    # 音量を比べられるよう、ピーク 1.0 に戻しておく
+    # （戻さないと「子音だけ極端に大きく、母音が消える」ことになる）。
+    pk = float(np.max(np.abs(out)))
+    if pk > 1e-12:
+        out = out / pk
+    return out
+
+
+def _lowpass(x: np.ndarray, sr: int, fc: float) -> np.ndarray:
+    """1 次 IIR ローパス（位相遅れは小さいので波形の形を保つ）。"""
+    if len(x) == 0:
+        return x
+    a = float(np.exp(-2.0 * np.pi * fc / sr))
+    out = np.empty_like(x)
+    acc = 0.0
+    for i in range(len(x)):
+        acc = a * acc + (1.0 - a) * x[i]
+        out[i] = acc
+    return out
 
 
 def _apply_time_varying_filter(x: np.ndarray, p: Params, sr: int, hop: int,
