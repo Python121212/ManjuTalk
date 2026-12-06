@@ -81,10 +81,11 @@ jobs:
               echo "::error::${line#*DIAG }"
             done
           fi
-          echo "::error::--- failed test names ---"
-          # 失敗したテスト名だけを先に出す（アノテーション上限で
-          # 詳細が切れて原因が分からなくなるのを防ぐ）
-          grep -E "FAILED$|AssertionError|expected:" test-output.txt | head -n 12 | while IFS= read -r line; do
+          # 失敗したテスト名とメッセージは XML から取る（Gradle の
+          # コンソール出力には名前が出ないことがある）
+          python3 scripts/report_test_failures.py
+          echo "::error::--- console tail ---"
+          tail -n 25 test-output.txt | while IFS= read -r line; do
             echo "::error::${line}"
           done
           echo "::error::Unit tests failed."
