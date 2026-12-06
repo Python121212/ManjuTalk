@@ -172,6 +172,11 @@ class MainActivity : Activity() {
         }
         root.addView(saveButton)
 
+        root.addView(Button(this).apply {
+            text = "テスト音を鳴らす（1kHz ビープ）"
+            setOnClickListener { onTestBeep() }
+        })
+
         status = TextView(this).apply {
             setTextColor(Color.DKGRAY)
             text = "テキストを入力して「再生」を押してください。\n" +
@@ -210,22 +215,49 @@ class MainActivity : Activity() {
                     strength = strength,
                 )
                 lastWave = wave
+                val stats = statsOf(wave)
                 main.post {
                     playButton.isEnabled = true
                     playButton.text = "停止"
-                    status.text = String.format(
-                        "合成完了: %.2f 秒 (%d Hz, %d サンプル)",
-                        wave.size / 22050f, 22050, wave.size,
+                    status.text = "合成: %.2f 秒 / %d サンプル / ピーク %.3f / RMS %.4f\n%s".format(
+                        wave.size / 22050f, wave.size, stats.first, stats.second, stats.third,
                     )
-                    YukkuriTts.play(wave) {
-                        playButton.text = "再生"
-                    }
+                    YukkuriTts.play(this, wave) { playButton.text = "再生" }
                 }
             } catch (e: Throwable) {
                 main.post {
                     playButton.isEnabled = true
                     status.text = "合成に失敗しました: ${e.message}"
                 }
+            }
+        }
+    }
+
+    /** (ピーク, RMS, 有声サンプル率) を返す。 */
+    private fun statsOf(wave: FloatArray): Triple<Float, Float, String> {
+        var peak = 0f
+        var energy = 0.0
+        var nonzero = 0
+        for (v in wave) {
+            val a = kotlin.math.abs(v)
+            if (a > peak) peak = a
+            energy += v.toDouble() * v
+            if (a > 0.001f) nonzero++
+        }
+        val rms = kotlin.math.sqrt(energy / wave.size.coerceAtLeast(1)).toFloat()
+        val ratio = 100.0 * nonzero / wave.size.coerceAtLeast(1)
+        return Triple(peak, rms, "%.0f%% に音が入っています".format(ratio))
+    }
+
+    private fun onTestBeep() {
+        executor.execute {
+            val sr = 22050
+            val wave = FloatArray(sr) { i ->
+                (0.4 * Math.sin(2.0 * Math.PI * 1000.0 * i / sr)).toFloat()
+            }
+            runOnUiThread {
+                status.text = "テスト音（1kHz）を再生します。鳴らなければ端末の音量/出力を確認してください。"
+                YukkuriTts.play(this, wave)
             }
         }
     }

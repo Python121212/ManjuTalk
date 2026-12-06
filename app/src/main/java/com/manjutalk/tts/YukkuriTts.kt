@@ -48,9 +48,9 @@ object YukkuriTts {
         return out
     }
 
-    /** 音声を再生する（AudioTrack, STREAM_MUSIC）。 */
-    fun play(wave: FloatArray, sampleRate: Int = DEFAULT_SAMPLE_RATE, onDone: (() -> Unit)? = null) {
-        Player.play(wave, sampleRate, onDone)
+    /** 音声を再生する（WAV 経由 + MediaPlayer）。 */
+    fun play(context: android.content.Context, wave: FloatArray, sampleRate: Int = DEFAULT_SAMPLE_RATE, onDone: (() -> Unit)? = null) {
+        Player.play(context, wave, sampleRate, onDone)
     }
 
     fun stop() = Player.stop()
