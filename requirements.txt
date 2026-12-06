@@ -1,0 +1,4 @@
+# ゆっくり音声エンジン用（Android アプリのビルドには不要）
+numpy>=1.24
+janome>=0.5        # 漢字かな交じり文の読み変換
+matplotlib>=3.7    # 分析画像（--plot / tts.demo）のみ

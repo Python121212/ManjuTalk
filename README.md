@@ -71,3 +71,24 @@ chmod +x gradlew
 ./gradlew assembleRelease
 # → app/build/outputs/apk/release/app-release.apk
 ```
+
+---
+
+## ゆっくり音声エンジン（tts/）
+
+AquesTalk の軽さ・明瞭さと VOICEVOX の韻律制御・感情表現を合わせた
+**自前のフォルマント合成エンジン**を `tts/` に実装しています（学習済みモデル不使用）。
+
+```bash
+python3 -m tts.cli "こんにちは、ゆっくりしていってね。" -o hello.wav
+python3 -m tts.cli "[喜:0.9]やったー！[/喜]" --voice marisa -o joy.wav
+python3 -m tts.demo          # デモ音声・分析画像を artifacts/samples/ に生成
+python3 -m tts.tests.test_engine
+```
+
+- 声：`れいむ`（222Hz）/ `まりさ`（152Hz）/ `low`
+- 感情：`喜 怒 哀 楽 照 困 驚 囁`（`[喜:0.9]…[/喜]` でもパラメータでも指定可）
+- 記法：`あー` `あ'` `あ↑` `[速さ+30]` `[音程+2]` `[声=まりさ]`
+- 漢字かな交じり文は janome で読み変換
+
+設計とチューニング記録: [docs/tts-engine.md](docs/tts-engine.md)

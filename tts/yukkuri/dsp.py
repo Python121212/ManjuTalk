@@ -1,0 +1,412 @@
+"""
+フォルマント合成のコア DSP。
+
+設計方針（AquesTalk と VOICEVOX のいいとこどり）
+------------------------------------------------
+* AquesTalk 由来：少ないパラメータで明瞭に喋るフォルマント合成。母音 5 つ +
+  子音種別のテーブルだけで音声を作るので、モデルファイルも GPU も不要。
+* VOICEVOX 由来：F0（ピッチ）とパワーをなめらかな曲線として表現し、
+  アクセント・感情スタイル・ポーズをまとめて制御する。合成器は
+  「F0 カーブ + パワー + 母音/子音フレーム」を受け取るだけなので、
+  将来 WORLD 等の外部 F0 推定器にも差し替えられる。
+
+信号モデル（1 フレーム = 5ms）
+------------------------------
+    source(f0) → [放射特性] → 声道フィルタ(ケプストラム包絡 + 零点)
+                → 子音ノイズ → 出力
+
+声道フィルタは周波数領域で組み立てる：
+    H(f) = 放射(1-exp(-jωT)) * LPC包絡 * 零点(1-r z^-1)
+包絡はフォルマント（中心周波数・帯域幅・振幅）から作る。
+これにより、子音の摩擦音・破裂音の「鋭さ」と、母音の「太さ」を
+同じ枠組みでコントロールできる。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+FRAME_MS = 5.0
+
+# --------------------------------------------------------------------------
+# 母音のフォルマント（男性話者基準 / Hz）。話者のスケール係数を掛けて使う。
+# 値は日本語 5 母音の代表的な音響特性に基づく。
+# --------------------------------------------------------------------------
+VOWEL_FORMANTS = {
+    "a": [(800, 110, 1.00), (1200, 130, 0.72), (2500, 180, 0.42), (3400, 200, 0.18)],
+    "i": [(300, 80, 1.00), (2200, 140, 0.50), (2950, 180, 0.34), (3800, 220, 0.16)],
+    "u": [(360, 90, 1.00), (1350, 130, 0.52), (2300, 170, 0.30), (3400, 200, 0.14)],
+    "e": [(480, 95, 1.00), (1850, 130, 0.60), (2550, 170, 0.38), (3500, 200, 0.16)],
+    "o": [(520, 100, 1.00), (900, 120, 0.70), (2400, 170, 0.36), (3300, 200, 0.16)],
+}
+
+# 無声化した母音（さしすせそ の狭い母音など）用：包絡を弱く、息を混ぜる
+@dataclass
+class FormantTarget:
+    formants: list[tuple[float, float, float]]
+    voicing: float = 1.0        # 有声成分の強さ
+    aspiration: float = 0.0     # 息ノイズの強さ
+    frication: float = 0.0      # 摩擦ノイズの強さ
+    fric_center: float = 0.0    # 摩擦ノイズの中心周波数
+    fric_bw: float = 0.0        # 摩擦ノイズの帯域
+    closure: float = 0.0        # 閉鎖（無音）の強さ
+    nasal: float = 0.0          # 鼻音の減衰量（0..1）
+
+
+# --------------------------------------------------------------------------
+# 子音テーブル：(区間長ms, FormantTarget)
+# 子音区間のあとに母音区間が続く。
+# --------------------------------------------------------------------------
+def _C(dur, **kw):
+    return (dur, FormantTarget(**kw))
+
+
+VOWEL_ONLY = FormantTarget(formants=VOWEL_FORMANTS["a"])
+
+CONSONANTS: dict[str, tuple[float, FormantTarget]] = {
+    # 破裂音：閉鎖 + 破裂（短い無音＋バースト）
+    "k": _C(55, formants=VOWEL_FORMANTS["a"], voicing=0.0, closure=0.85, frication=0.35,
+            fric_center=2100, fric_bw=1400),
+    "g": _C(50, formants=VOWEL_FORMANTS["a"], voicing=0.35, closure=0.55, frication=0.25,
+            fric_center=1900, fric_bw=1300, nasal=0.25),
+    "t": _C(50, formants=VOWEL_FORMANTS["a"], voicing=0.0, closure=0.85, frication=0.45,
+            fric_center=3800, fric_bw=2000),
+    "d": _C(45, formants=VOWEL_FORMANTS["a"], voicing=0.30, closure=0.55, frication=0.30,
+            fric_center=3300, fric_bw=1800, nasal=0.25),
+    "p": _C(55, formants=VOWEL_FORMANTS["a"], voicing=0.0, closure=0.90, frication=0.30,
+            fric_center=1500, fric_bw=1200),
+    "b": _C(45, formants=VOWEL_FORMANTS["a"], voicing=0.30, closure=0.60, frication=0.22,
+            fric_center=1300, fric_bw=1100, nasal=0.22),
+    # 破擦音
+    "c": _C(70, formants=VOWEL_FORMANTS["i"], voicing=0.0, closure=0.60, frication=0.85,
+            fric_center=3600, fric_bw=1900),
+    "j": _C(60, formants=VOWEL_FORMANTS["i"], voicing=0.30, closure=0.45, frication=0.55,
+            fric_center=3000, fric_bw=1700),
+    "z": _C(65, formants=VOWEL_FORMANTS["u"], voicing=0.35, frication=0.60,
+            fric_center=4200, fric_bw=2200),
+    # 摩擦音
+    "s": _C(80, formants=VOWEL_FORMANTS["i"], voicing=0.0, frication=1.00,
+            fric_center=6200, fric_bw=2600),
+    "f": _C(75, formants=VOWEL_FORMANTS["u"], voicing=0.0, frication=0.55,
+            fric_center=2600, fric_bw=2400),
+    "h": _C(65, formants=VOWEL_FORMANTS["a"], voicing=0.10, aspiration=0.75,
+            frication=0.28, fric_center=1800, fric_bw=2400),
+    # 鼻音
+    "n": _C(60, formants=[(260, 70, 1.0), (1200, 200, 0.18), (2400, 260, 0.07), (3400, 300, 0.03)],
+            voicing=0.75, nasal=0.55),
+    "m": _C(65, formants=[(240, 70, 1.0), (1050, 190, 0.16), (2200, 250, 0.06), (3300, 300, 0.03)],
+            voicing=0.75, nasal=0.55),
+    # 流音
+    "r": _C(35, formants=[(420, 90, 1.0), (1400, 150, 0.45), (2600, 200, 0.22), (3500, 250, 0.10)],
+            voicing=0.85, nasal=0.12),
+    # 半母音は短い母音として扱う
+    "y": _C(45, formants=VOWEL_FORMANTS["i"], voicing=0.95),
+    "w": _C(45, formants=VOWEL_FORMANTS["u"], voicing=0.95),
+    "v": _C(55, formants=VOWEL_FORMANTS["u"], voicing=0.60, frication=0.25,
+            fric_center=4000, fric_bw=2000),
+}
+
+# 撥音「ん」：後続の子音によって音色が変わるので近似として 3 種
+HATSUON = {
+    "default": FormantTarget(
+        formants=[(250, 80, 1.0), (1250, 220, 0.14), (2400, 280, 0.06), (3400, 320, 0.03)],
+        voicing=0.70, nasal=0.65),
+}
+
+# モーラ長（秒, 速度 1.0 のとき）
+MORA_SEC = 0.115
+PAUSE_MIN = 0.03
+
+
+# --------------------------------------------------------------------------
+# フォルマント包絡 → 伝達関数
+# --------------------------------------------------------------------------
+def resonance_response(freqs: np.ndarray, sr: int,
+                       formants: list[tuple[float, float, float]],
+                       scale: float = 1.0) -> np.ndarray:
+    """
+    2 次共鳴器の縦続による声道応答。
+
+        H_k(z) = 1 / (1 - 2 r_k cos(theta_k) z^-1 + r_k^2 z^-2)
+
+    を周波数応答で評価し、全フォルマント分を掛け合わせる。
+    各共鳴器のスカートが ±6dB/oct で緩やかに落ちるので、
+    フォルマント間の倍音も自然に残る（ガウス山の最大値方式だと
+    谷が -34dB まで落ちて「こもった/こわれた」声になる）。
+
+    振幅は F1 付近が最大になるように正規化する。
+    """
+    omega = 2.0 * np.pi * freqs / sr
+    z1 = np.exp(-1j * omega)
+    H = np.ones_like(omega, dtype=np.complex128)
+
+    for f, bw, amp in formants:
+        fc = f * scale
+        bw_s = max(40.0, bw * max(0.7, scale))
+        # ポール半径と角度
+        r = np.exp(-np.pi * bw_s / sr)
+        r = min(r, 0.9995)
+        theta = 2.0 * np.pi * fc / sr
+        # 極配置（共役極ペア）
+        denom = 1.0 - 2.0 * r * np.cos(theta) * z1 + (r ** 2) * (z1 ** 2)
+        H = H * (amp / denom)
+
+    # ナイキスト端の暴れを抑える
+    H = np.abs(H)
+    return H
+
+
+def _build_filter(freqs: np.ndarray, sr: int, formants, scale: float,
+                  zero_freq: float = 0.0, zero_radius: float = 0.0,
+                  tilt: float = 0.0) -> np.ndarray:
+    """
+    振幅応答 H(f) = 声門ローパス × 声道共鳴（縦続） × 放射特性。
+
+    ・声道：2 次共鳴器の縦続（Klatt 方式）→ 自然なフォルマント遷移
+    ・声門：-12dB/oct の低域通過（声帯の質量・粘性）
+    ・放射：+6dB/oct（唇での微分）
+    ・tilt：全体の明暗（0 でニュートラル、大きいほど暗い）
+    """
+    # 1) 声道の共鳴（縦続）
+    H = resonance_response(freqs, sr, formants, scale)
+
+    # 2) 声帯音源：1 次低域通過 ×2 （-12dB/oct）
+    #    基準 tilt=0.35 をニュートラルとし、そこからの差を dB/oct で効かせる
+    #    （喜び = 明るい / 悲しみ = 暗い がはっきり出るように）
+    db_per_oct = (tilt - 0.35) * 11.0
+    ref = np.maximum(freqs, 60.0) / 300.0
+    h_src = 1.0 / (1.0 + ref ** 2) * (ref ** (-db_per_oct / 6.02))
+
+    # 3) 放射特性（+6dB/oct）
+    rad = 2.0 * np.sin(np.pi * freqs / sr + 1e-6)
+    rad = np.maximum(rad, 1e-5)
+
+    H = H * h_src * rad
+
+    # 5) ピーク正規化（過大振幅による発散防止）
+    mx = H.max()
+    if mx > 0:
+        H = H / mx
+    return H
+
+
+# --------------------------------------------------------------------------
+# パラメータ列 → 音声
+# --------------------------------------------------------------------------
+@dataclass
+class Params:
+    """フレーム単位の合成パラメータ（TTS フロントエンドの出力形式）。"""
+
+    sr: int
+    f0: np.ndarray            # Hz, 0 = 無声
+    power: np.ndarray         # linear 0..1
+    vowel: list[str | None]   # 各フレームの母音（None は子音/無音）
+    formants: list[list[tuple[float, float, float]]]
+    voicing: np.ndarray
+    aspiration: np.ndarray
+    frication: np.ndarray
+    fric_center: np.ndarray
+    fric_bw: np.ndarray
+    nasal: np.ndarray
+    tilt: np.ndarray
+    formant_scale: np.ndarray
+
+
+def synthesize(p: Params, seed: int = 0) -> np.ndarray:
+    """パラメータ列から波形を作る。"""
+    sr = p.sr
+    n_frames = len(p.f0)
+    hop = int(sr * FRAME_MS / 1000)
+    n = n_frames * hop
+    rng = np.random.default_rng(seed)
+
+    # フレームをサンプル単位へ補間
+    t_frames = (np.arange(n_frames) + 0.5) * FRAME_MS / 1000
+    t = np.arange(n) / sr
+
+    def interp(x: np.ndarray) -> np.ndarray:
+        return np.interp(t, t_frames, x)
+
+    f0 = interp(p.f0)
+    power = interp(p.power)
+    voicing = interp(p.voicing)
+    aspiration = interp(p.aspiration)
+    frication = interp(p.frication)
+    fric_center = interp(p.fric_center)
+    fric_bw = interp(p.fric_bw)
+    tilt = interp(p.tilt)
+    fscale = interp(p.formant_scale)
+
+    # ---- 励振源：位相蓄積 + Rosenberg 声門流量モデルの微分
+    phase = np.cumsum(np.maximum(f0, 1e-3) / sr) % 1.0
+    glottal = _glottal_wave(phase, sr, f0)
+
+    # ---- 声道フィルタの時間変化を STFT で適用
+    out_voiced = _apply_time_varying_filter(
+        glottal * voicing * power, p, sr, hop, fscale, tilt, interp)
+
+    # ---- 摩擦ノイズ（子音）
+    noise = rng.standard_normal(n)
+    out_fric = _apply_noise_filter(noise, frication * power, fric_center, fric_bw, sr, hop)
+
+    # ---- 息成分（breathiness）
+    # ノイズを足すと周期性が壊れて「かすれ声」になるので、
+    # 有声源の振幅をゆっくり揺らして息っぽさを出す（周期は保たれる）。
+    breath = np.clip(aspiration * voicing, 0.0, 1.5)
+    out_voiced = out_voiced * _breath_modulation(breath, sr, rng)
+
+    y = out_voiced + out_fric
+    # 軽いサチュレーションとハイパスで「ゆっくり」らしい張りを出す
+    y = np.tanh(y * 1.4) * 0.85
+    y = _highpass(y, sr, 70.0)
+    peak = np.max(np.abs(y)) or 1.0
+    return (y / peak * 0.92).astype(np.float32)
+
+
+def _glottal_wave(phase: np.ndarray, sr: int, f0: np.ndarray) -> np.ndarray:
+    """
+    有声源：インパルス列（平坦スペクトル）。
+
+    声帯の低域通過特性（-12dB/oct）は声道フィルタ側の
+    _build_filter() で掛ける。Klatt 型フォルマント合成の标准手法で、
+    倍音包絡が滑らかになり「ザラつき」「かすれ」が出ない。
+
+    以前は Rosenberg 波の微分を使っていたが、倍音包絡が凸凹になり
+    子音が多い文でノイズ感が出たため、この方式に変更した。
+    """
+    imp = np.zeros_like(phase)
+    wrap = np.where(np.diff(phase) < 0)[0] + 1
+    imp[wrap] = 1.0
+    if len(wrap) == 0:
+        imp[0] = 1.0
+    # 2サンプルの三角パルスにして超高域のエイリアスを抑える
+    kernel = np.array([0.25, 0.5, 0.25])
+    imp = np.convolve(imp, kernel, mode="same")
+    return imp
+
+def _apply_time_varying_filter(x: np.ndarray, p: Params, sr: int, hop: int,
+                              fscale: np.ndarray, tilt: np.ndarray, interp) -> np.ndarray:
+    """
+    STFT 領域でフレームごとにフォルマントフィルタを掛ける。
+
+    解析窓にハン（窓長 4hop）→ フィルタ → 短い合成窓（hop）で重畳加算する。
+    解析窓と合成窓を二重に掛けると周期的な振幅変調（＝倍音間のノイズ）が
+    出るため、「ハン窓の FFT/IFFT でフレームを切り出し、合成時は 1 ブロック
+    ずつ重ねる」だけにして、最後に窓和で割って振幅を一定に保つ。
+    """
+    n = len(x)
+    win = max(4 * hop, 64)
+    window = np.hanning(win)
+
+    n_frames = len(p.f0)
+    n_frames_out = int(np.ceil(n / hop)) + 2
+    freqs = np.fft.rfftfreq(win, 1.0 / sr)
+
+    padded = np.pad(x, (win, win + hop), mode="constant")
+    out = np.zeros(len(padded))
+    norm = np.zeros(len(padded))
+
+    for i in range(n_frames_out):
+        start = i * hop + win // 2
+        seg = padded[start:start + win]
+        if len(seg) < win:
+            seg = np.pad(seg, (0, win - len(seg)))
+
+        fi = min(n_frames - 1, int(round(i)))
+        fmts = p.formants[fi]
+        sc = float(fscale[min(len(fscale) - 1, i * hop)])
+        tl = float(tilt[min(len(tilt) - 1, i * hop)])
+
+        H = _build_filter(freqs, sr, fmts, sc, tilt=tl)
+        S = np.fft.rfft(seg * window)
+        y = np.fft.irfft(S * H, n=win)
+
+        # 合成窓は hann の二乗を使わない（振幅変調を避ける）
+        out[start:start + win] += y * window
+        norm[start:start + win] += window ** 2
+
+    out = out / np.maximum(norm, 1e-6)
+    return out[win:win + n]
+
+
+def _apply_noise_filter(noise: np.ndarray, gain: np.ndarray, center: np.ndarray,
+                        bw: np.ndarray, sr: int, hop: int,
+                        target_rms: float = 0.16) -> np.ndarray:
+    """
+    時間変化するバンドパスでノイズを整形する。
+
+    各フレームで『フィルタ後の RMS を target_rms に合わせてから gain を掛ける』
+    ので、摩擦音・息の音量が母音と揃い、子音だけ突出しない。
+    """
+    n = len(noise)
+    win = max(4 * hop, 64)
+    window = np.hanning(win)
+    freqs = np.fft.rfftfreq(win, 1.0 / sr)
+    padded = np.pad(noise, (win, win), mode="constant")
+    out = np.zeros(len(padded))
+    norm = np.zeros(len(padded))
+    total = int(np.ceil(n / hop))
+    for i in range(total):
+        s0 = int(i * hop)
+        center_i = s0 + win
+        start = center_i - win // 2
+        seg = padded[start:start + win]
+        if len(seg) < win:
+            seg = np.pad(seg, (0, win - len(seg)))
+        si = min(s0, n - 1)
+        g = float(gain[si])
+        if g > 1e-3:
+            c = float(center[si])
+            b = max(300.0, float(bw[si]))
+            H = np.exp(-0.5 * ((freqs - c) / (b * 0.35)) ** 2)
+            Sp = np.fft.rfft(seg * window)
+            y = np.fft.irfft(Sp * H, n=win)
+            rms = np.sqrt((y ** 2).mean()) + 1e-9
+            y = y * (target_rms / rms) * g
+        else:
+            y = np.zeros(win)
+        out[start:start + win] += y * window
+        norm[start:start + win] += window ** 2
+    out = out / np.maximum(norm, 1e-6)
+    return out[win:win + n]
+
+
+def _breath_modulation(breath: np.ndarray, sr: int, rng) -> np.ndarray:
+    """
+    息っぽさ（breathiness）を有声源の振幅変調として作る。
+
+    * 低周波のランダムゆらぎ（10〜30Hz 程度）で振幅を揺らす
+    * 有声周期は変わらないので F0 も周期性も保たれる
+    breath が 0 なら完全に無変調（1.0）を返す。
+    """
+    n = len(breath)
+    if n == 0 or float(np.max(breath)) < 1e-3:
+        return np.ones(n)
+    # 粗いサンプリングの乱数を補間して「ゆらぎ」を作る
+    step = max(1, int(sr / 120))
+    n_knots = n // step + 2
+    knots = rng.standard_normal(n_knots)
+    # 2 回平滑化して 10〜30Hz 帯のゆらぎに寄せる
+    k = np.ones(3) / 3.0
+    knots = np.convolve(knots, k, mode="same")
+    knots = np.convolve(knots, k, mode="same")
+    knots /= (np.std(knots) + 1e-9)
+    t_knots = np.arange(n_knots) * step
+    mod = np.interp(np.arange(n), t_knots, knots)
+    # breath=1 で ±35% の振幅ゆらぎ
+    return np.clip(1.0 + 0.35 * breath * mod, 0.2, 1.8)
+
+
+def _highpass(x: np.ndarray, sr: int, fc: float) -> np.ndarray:
+    """1次ハイパス（DC と低域のゴロつき除去）。"""
+    a = np.exp(-2 * np.pi * fc / sr)
+    y = np.empty_like(x)
+    prev_x = 0.0
+    prev_y = 0.0
+    for i in range(len(x)):
+        prev_y = a * (prev_y + x[i] - prev_x)
+        prev_x = x[i]
+        y[i] = prev_y
+    return y

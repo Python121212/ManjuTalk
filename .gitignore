@@ -23,3 +23,9 @@ app/release.keystore
 signing/
 
 signing-out/
+
+# TTS（生成物・キャッシュ）
+artifacts/
+__pycache__/
+*.pyc
+out.wav
