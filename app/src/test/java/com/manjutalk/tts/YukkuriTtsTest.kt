@@ -270,40 +270,37 @@ class YukkuriTtsTest {
     }
 
 
-    /** [lo, hi] Hz 帯のエネルギーが全体に占める割合（%）。 */
+    /**
+     * [lo, hi) Hz 帯のスペクトル振幅が全体に占める割合（%）。
+     *
+     * 間引くと測定側で折り返して 25% のような嘘の値になるため、
+     * 2048 点 DFT を全ビンで計算する。
+     */
     private fun bandEnergyRatio(w: FloatArray, lo: Float, hi: Float, sr: Int = 22050): Double {
-        val n = 8192
-        val start = minOf(n / 2, w.size - 1)
+        val n = 2048
+        if (w.size < n * 2) return 0.0
+        val start = w.size / 3
         val seg = DoubleArray(n)
         for (i in 0 until n) {
-            val idx = start + i
-            val v = if (idx < w.size) w[idx].toDouble() else 0.0
-            // Hann 窓
-            seg[i] = v * (0.5 - 0.5 * Math.cos(2.0 * Math.PI * i / (n - 1)))
+            val win = 0.5 - 0.5 * Math.cos(2.0 * Math.PI * i / (n - 1))
+            seg[i] = w[start + i].toDouble() * win
         }
-        val re = FloatArray(n) { seg[it].toFloat() }
-        val im = FloatArray(n)
-        // 既存の Dsp 経由ではなく自前 DFT は重いので、Goertzel 的にビン単位で評価
         var total = 0.0
         var band = 0.0
-        val bins = n / 2
-        val step = 1
-        var k = 1
-        while (k < bins) {
-            var acc = 0.0
-            // 1024 点に間引いて評価（相対比が目的なので十分）
-            var i = 0
-            while (i < n) {
-                acc += seg[i] * Math.cos(2.0 * Math.PI * k * i / n)
-                i += 4
+        for (k in 1 until n / 2) {
+            var re = 0.0
+            var im = 0.0
+            for (i in 0 until n) {
+                val a = 2.0 * Math.PI * k * i / n
+                re += seg[i] * Math.cos(a)
+                im -= seg[i] * Math.sin(a)
             }
-            val mag = Math.abs(acc)
+            val mag = Math.sqrt(re * re + im * im)
             val f = k.toDouble() * sr / n
             total += mag
             if (f >= lo && f < hi) band += mag
-            k += step
         }
-        return if (total > 0) band / total * 100.0 else 0.0
+        return if (total > 0.0) band / total * 100.0 else 0.0
     }
 
 }
