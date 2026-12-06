@@ -182,7 +182,7 @@ object Dsp {
         }
         var mx = 0f
         for (i in 0 until m) if (h[i] > mx) mx = h[i]
-        if (mx > 0f) for (i in 0 until m) h[i] /= mx
+        if (mx > 0f) for (i in 0 until m) h[i] = h[i] / mx
         return h
     }
 
@@ -222,11 +222,11 @@ object Dsp {
             if (phase >= 1.0) {
                 phase -= 1.0
                 excitation[i] = 0.5f
-                if (i + 1 < n) excitation[i + 1] += 0.25f
-                if (i > 0) excitation[i - 1] += 0.25f
+                if (i + 1 < n) excitation[i + 1] = excitation[i + 1] + 0.25f
+                if (i > 0) excitation[i - 1] = excitation[i - 1] + 0.25f
             }
         }
-        for (i in 0 until n) excitation[i] *= voicing[i] * power[i]
+        for (i in 0 until n) excitation[i] = excitation[i] * voicing[i] * power[i]
 
         // ---- 声道フィルタ（時間変化する STFT フィルタ）
         val voiced = applyTimeVaryingFilter(excitation, p, sr, hop, fscale, tilt)
@@ -248,7 +248,7 @@ object Dsp {
         for (i in 0 until n) { val a = kotlin.math.abs(y[i]); if (a > peak) peak = a }
         if (peak <= 0f) peak = 1f
         val g = 0.92f / peak
-        for (i in 0 until n) y[i] *= g
+        for (i in 0 until n) y[i] = y[i] * g
         return y
     }
 
@@ -303,7 +303,7 @@ object Dsp {
             val h = buildFilter(freqs, sr, fmts, fsc, tl)
 
             fft(seg, specRe, specIm)
-            for (k in specRe.indices) { specRe[k] *= h[k]; specIm[k] *= h[k] }
+            for (k in specRe.indices) { specRe[k] = specRe[k] * h[k]; specIm[k] = specIm[k] * h[k] }
             // 実信号に戻す（エルミート対称）
             val fullRe = FloatArray(win)
             val fullIm = FloatArray(win)
@@ -320,8 +320,8 @@ object Dsp {
             for (k in 0 until win) {
                 val idx = start + k
                 if (idx in 0 until paddedLen) {
-                    out[idx] += y[k] * window[k]
-                    norm[idx] += window[k] * window[k]
+                    out[idx] = out[idx] + y[k] * window[k]
+                    norm[idx] = norm[idx] + window[k] * window[k]
                 }
             }
         }
@@ -370,22 +370,22 @@ object Dsp {
                 for (k in re.indices) {
                     val d = (freqs[k] - c) / (b * 0.35f)
                     val h = kotlin.math.exp(-0.5f * d * d)
-                    re[k] *= h; im[k] *= h
+                    re[k] = re[k] * h; im[k] = im[k] * h
                 }
                 rebuildAndIfft(re, im, y, win)
                 var e = 0f
                 for (k in 0 until win) e += y[k] * y[k]
                 val rms = kotlin.math.sqrt(e / win) + 1e-9f
                 val gg = (targetRms / rms) * g
-                for (k in 0 until win) y[k] *= gg
+                for (k in 0 until win) y[k] = y[k] * gg
             } else {
                 java.util.Arrays.fill(y, 0f)
             }
             for (k in 0 until win) {
                 val idx = start + k
                 if (idx in 0 until paddedLen) {
-                    out[idx] += y[k] * window[k]
-                    norm[idx] += window[k] * window[k]
+                    out[idx] = out[idx] + y[k] * window[k]
+                    norm[idx] = norm[idx] + window[k] * window[k]
                 }
             }
         }
@@ -421,7 +421,7 @@ object Dsp {
             val f = pos - k0
             val mod = ((knots[k0] * (1f - f) + knots[k1] * f) - mean) / std
             val b = (breath[i] * voicing[i]).coerceIn(0f, 1.5f)
-            y[i] *= (1f + 0.35f * b * mod).coerceIn(0.2f, 1.8f)
+            y[i] = y[i] * (1f + 0.35f * b * mod).coerceIn(0.2f, 1.8f)
         }
     }
 
@@ -475,7 +475,7 @@ object Dsp {
         val n = re.size
         for (i in im.indices) im[i] = -im[i]
         fftComplex(re, im)
-        for (i in re.indices) { re[i] /= n; im[i] = -im[i] / n }
+        for (i in re.indices) { re[i] = re[i] / n; im[i] = -im[i] / n }
     }
 
     private fun fftComplex(re: FloatArray, im: FloatArray) {
