@@ -237,6 +237,9 @@ object Frontend {
                 val vowelF = Dsp.VOWEL_FORMANTS.getValue(vow)
                 var vdur = dur
 
+                if (System.getenv("TTS_DEBUG") != null) {
+                    println("::notice::FRAMES mora=${m.text} dur=$dur frames=${Math.rint(dur / frameSec)} cons=$cons")
+                }
                 val tgt = Dsp.CONSONANTS[cons]
                 if (cons.isNotEmpty() && tgt != null) {
                     val cdur = minOf(tgt.durMs.toDouble() / 1000.0, dur * 0.65)
