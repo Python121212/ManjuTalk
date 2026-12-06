@@ -50,6 +50,22 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
+      # TTS エンジン（純粋な Kotlin）のロジック検証。APK より先に失敗を検出する。
+      - name: Test TTS engine (JVM unit tests)
+        run: |
+          ./gradlew testReleaseUnitTest --stacktrace > test-output.txt 2>&1
+          code=$?
+          tail -n 120 test-output.txt
+          exit $code
+
+      - name: Report test failures
+        if: failure()
+        run: |
+          echo "::error::Unit tests failed. Summary:"
+          grep -E "FAILED|AssertionError|expected|Exception|error:" test-output.txt | head -n 40 | while IFS= read -r line; do
+            echo "::error::$line"
+          done
+
       - name: Build release APK
         run: |
           ./gradlew assembleRelease --stacktrace > build-output.txt 2>&1

@@ -1,0 +1,41 @@
+[
+  {
+    "name": "hello",
+    "text": "こんにちは、ゆっくりしていってね。",
+    "voice": "reimu",
+    "speed": 1.0,
+    "pitch": 0.0,
+    "frames": 371,
+    "duration_s": 1.855,
+    "f0_mean": 223.52,
+    "f0_min": 202.11,
+    "f0_max": 261.76,
+    "mora_count": 15
+  },
+  {
+    "name": "joy",
+    "text": "[joy:0.9]やったー！[/joy]",
+    "voice": "reimu",
+    "speed": 1.0,
+    "pitch": 0.0,
+    "frames": 102,
+    "duration_s": 0.51,
+    "f0_mean": 237.32,
+    "f0_min": 216.66,
+    "f0_max": 291.9,
+    "mora_count": 3
+  },
+  {
+    "name": "marisa",
+    "text": "ゆっくりしていってね！",
+    "voice": "marisa",
+    "speed": 0.8,
+    "pitch": -2.0,
+    "frames": 313,
+    "duration_s": 1.565,
+    "f0_mean": 130.08,
+    "f0_min": 123.29,
+    "f0_max": 159.67,
+    "mora_count": 10
+  }
+]

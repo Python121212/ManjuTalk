@@ -1,0 +1,519 @@
+package com.manjutalk.tts
+
+/**
+ * モーラ単位の中間表現（Python 実装 tts/yukkuri/text.py の Mora に対応）。
+ */
+data class Mora(
+    var consonant: String = "",   // k s t n h m y r w g z d b p j c f v
+    var vowel: String = "",       // a i u e o（無音は ""）
+    var voiced: Boolean = true,
+    var accent: Int = 0,          // 半音単位のピッチずれ
+    var length: Float = 1.0f,     // モーラ長の倍率（長音で伸ばす）
+    var isPause: Boolean = false,
+    var pauseSec: Float = 0f,
+    var special: String = "",     // "long" | "sokuon" | "hatsuon"
+    var text: String = "",
+    var emotion: String = "normal",
+    var strength: Float = 0f,
+)
+
+/** 発話全体。 */
+data class Utterance(
+    val moras: MutableList<Mora> = mutableListOf(),
+    var speed: Float = 1f,
+    var pitchShift: Float = 0f,
+    var volumeDb: Float = 0f,
+    var voice: String = "reimu",
+    var f0Scale: Float = 1f,
+)
+
+/**
+ * フォルマント合成のコア DSP（Python 実装 tts/yukkuri/dsp.py の移植）。
+ *
+ * 設計は Python 版と同一：
+ *  - 有声源：インパルス列（平坦スペクトル）
+ *  - 声道：2 次共鳴器の縦続（Klatt 方式）
+ *  - 声門：-12dB/oct ローパス（tilt で明暗）
+ *  - 放射：+6dB/oct
+ *  - 摩擦音：帯域ノイズを RMS 正規化
+ *
+ * 全て CPU の逐次処理で完結する（外部ライブラリ不要）。
+ */
+object Dsp {
+
+    const val FRAME_MS = 5f
+    private const val HOP_MS = 5f
+
+    /** フォルマント 1 つ（中心周波数 Hz, 帯域幅 Hz, 振幅）。 */
+    data class Formant(val freq: Float, val bw: Float, val amp: Float)
+
+    val VOWEL_FORMANTS: Map<String, List<Formant>> = mapOf(
+        "a" to listOf(Formant(800f, 110f, 1.00f), Formant(1200f, 130f, 0.72f), Formant(2500f, 180f, 0.42f), Formant(3400f, 200f, 0.18f)),
+        "i" to listOf(Formant(300f, 80f, 1.00f), Formant(2200f, 140f, 0.50f), Formant(2950f, 180f, 0.34f), Formant(3800f, 220f, 0.16f)),
+        "u" to listOf(Formant(360f, 90f, 1.00f), Formant(1350f, 130f, 0.52f), Formant(2300f, 170f, 0.30f), Formant(3400f, 200f, 0.14f)),
+        "e" to listOf(Formant(480f, 95f, 1.00f), Formant(1850f, 130f, 0.60f), Formant(2550f, 170f, 0.38f), Formant(3500f, 200f, 0.16f)),
+        "o" to listOf(Formant(520f, 100f, 1.00f), Formant(900f, 120f, 0.70f), Formant(2400f, 170f, 0.36f), Formant(3300f, 200f, 0.16f)),
+    )
+
+    /** 子音の音響特性（Python 版 CONSONANTS と同値）。 */
+    data class ConsonantTarget(
+        val durMs: Float,
+        val formants: List<Formant>,
+        val voicing: Float = 1f,
+        val aspiration: Float = 0f,
+        val frication: Float = 0f,
+        val fricCenter: Float = 0f,
+        val fricBw: Float = 0f,
+        val closure: Float = 0f,
+        val nasal: Float = 0f,
+    )
+
+    private fun vowel(v: String) = VOWEL_FORMANTS[v] ?: VOWEL_FORMANTS["a"]!!
+
+    val CONSONANTS: Map<String, ConsonantTarget> = mapOf(
+        // 破裂音
+        "k" to ConsonantTarget(55f, vowel("a"), voicing = 0f, closure = 0.85f, frication = 0.35f, fricCenter = 2100f, fricBw = 1400f),
+        "g" to ConsonantTarget(50f, vowel("a"), voicing = 0.35f, closure = 0.55f, frication = 0.25f, fricCenter = 1900f, fricBw = 1300f, nasal = 0.25f),
+        "t" to ConsonantTarget(50f, vowel("a"), voicing = 0f, closure = 0.85f, frication = 0.45f, fricCenter = 3800f, fricBw = 2000f),
+        "d" to ConsonantTarget(45f, vowel("a"), voicing = 0.30f, closure = 0.55f, frication = 0.30f, fricCenter = 3300f, fricBw = 1800f, nasal = 0.25f),
+        "p" to ConsonantTarget(55f, vowel("a"), voicing = 0f, closure = 0.90f, frication = 0.30f, fricCenter = 1500f, fricBw = 1200f),
+        "b" to ConsonantTarget(45f, vowel("a"), voicing = 0.30f, closure = 0.60f, frication = 0.22f, fricCenter = 1300f, fricBw = 1100f, nasal = 0.22f),
+        // 破擦音
+        "c" to ConsonantTarget(70f, vowel("i"), voicing = 0f, closure = 0.60f, frication = 0.85f, fricCenter = 3600f, fricBw = 1900f),
+        "j" to ConsonantTarget(60f, vowel("i"), voicing = 0.30f, closure = 0.45f, frication = 0.55f, fricCenter = 3000f, fricBw = 1700f),
+        "z" to ConsonantTarget(65f, vowel("u"), voicing = 0.35f, frication = 0.60f, fricCenter = 4200f, fricBw = 2200f),
+        // 摩擦音
+        "s" to ConsonantTarget(80f, vowel("i"), voicing = 0f, frication = 1.00f, fricCenter = 6200f, fricBw = 2600f),
+        "f" to ConsonantTarget(75f, vowel("u"), voicing = 0f, frication = 0.55f, fricCenter = 2600f, fricBw = 2400f),
+        "h" to ConsonantTarget(65f, vowel("a"), voicing = 0.10f, aspiration = 0.75f, frication = 0.28f, fricCenter = 1800f, fricBw = 2400f),
+        // 鼻音
+        "n" to ConsonantTarget(60f, listOf(Formant(260f, 70f, 1f), Formant(1200f, 200f, 0.18f), Formant(2400f, 260f, 0.07f), Formant(3400f, 300f, 0.03f)), voicing = 0.75f, nasal = 0.55f),
+        "m" to ConsonantTarget(65f, listOf(Formant(240f, 70f, 1f), Formant(1050f, 190f, 0.16f), Formant(2200f, 250f, 0.06f), Formant(3300f, 300f, 0.03f)), voicing = 0.75f, nasal = 0.55f),
+        // 流音
+        "r" to ConsonantTarget(35f, listOf(Formant(420f, 90f, 1f), Formant(1400f, 150f, 0.45f), Formant(2600f, 200f, 0.22f), Formant(3500f, 250f, 0.10f)), voicing = 0.85f, nasal = 0.12f),
+        // 半母音
+        "y" to ConsonantTarget(45f, vowel("i"), voicing = 0.95f),
+        "w" to ConsonantTarget(45f, vowel("u"), voicing = 0.95f),
+        "v" to ConsonantTarget(55f, vowel("u"), voicing = 0.60f, frication = 0.25f, fricCenter = 4000f, fricBw = 2000f),
+    )
+
+    val HATSUON_FORMANTS: List<Formant> = listOf(
+        Formant(250f, 80f, 1.0f), Formant(1250f, 220f, 0.14f),
+        Formant(2400f, 280f, 0.06f), Formant(3400f, 320f, 0.03f),
+    )
+
+    /** フレーム単位の合成パラメータ（Python 版 Params に対応）。 */
+    class Params(
+        val sr: Int,
+        val f0: FloatArray,
+        val power: FloatArray,
+        val formants: List<List<Formant>>,
+        val voicing: FloatArray,
+        val aspiration: FloatArray,
+        val frication: FloatArray,
+        val fricCenter: FloatArray,
+        val fricBw: FloatArray,
+        val nasal: FloatArray,
+        val tilt: FloatArray,
+        val formantScale: FloatArray,
+    ) {
+        val frameCount: Int get() = f0.size
+    }
+
+    // ---------------------------------------------------------------- 声道応答
+    /**
+     * 2 次共鳴器の縦続による声道応答。
+     * H_k(z) = 1 / (1 - 2 r_k cos(θ_k) z^-1 + r_k^2 z^-2) を周波数応答で評価。
+     */
+    private fun resonanceResponse(freqs: FloatArray, sr: Int, formants: List<Formant>, scale: Float, out: FloatArray) {
+        val m = freqs.size
+        val re = FloatArray(m) { 1f }
+        val im = FloatArray(m) { 0f }
+
+        for (fm in formants) {
+            val fc = fm.freq * scale
+            val bwS = maxOf(40f, fm.bw * maxOf(0.7f, scale))
+            var r = kotlin.math.exp((-Math.PI * bwS / sr).toFloat())
+            if (r > 0.9995f) r = 0.9995f
+            val theta = (2.0 * Math.PI * fc / sr).toFloat()
+            val a1 = -2f * r * kotlin.math.cos(theta)
+            val a2 = r * r
+            // denom = 1 + a1 z^-1 + a2 z^-2,  z^-1 = exp(-jw)
+            for (i in 0 until m) {
+                val w = (2.0 * Math.PI * freqs[i] / sr).toFloat()
+                val c1 = kotlin.math.cos(w)
+                val s1 = -kotlin.math.sin(w)
+                // z^-1
+                val z1r = c1; val z1i = s1
+                // z^-2
+                val z2r = c1 * c1 - s1 * s1
+                val z2i = 2f * c1 * s1
+                val dr = 1f + a1 * z1r + a2 * z2r
+                val di = a1 * z1i + a2 * z2i
+                val den = dr * dr + di * di
+                // amp / denom  (複素除算の逆数)
+                val gr = if (den > 1e-20f) fm.amp * dr / den else 0f
+                val gi = if (den > 1e-20f) -fm.amp * di / den else 0f
+                val nr = re[i] * gr - im[i] * gi
+                val ni = re[i] * gi + im[i] * gr
+                re[i] = nr; im[i] = ni
+            }
+        }
+        for (i in 0 until m) out[i] = kotlin.math.sqrt(re[i] * re[i] + im[i] * im[i])
+    }
+
+    /**
+     * H(f) = 声道共鳴（縦続） × 声門ローパス × 放射特性。
+     * ピークを 1.0 に正規化する。
+     */
+    fun buildFilter(freqs: FloatArray, sr: Int, formants: List<Formant>, scale: Float, tilt: Float): FloatArray {
+        val m = freqs.size
+        val h = FloatArray(m)
+        resonanceResponse(freqs, sr, formants, scale, h)
+
+        val dbPerOct = (tilt - 0.35f) * 11f
+        val expo = -dbPerOct / 6.02f
+        for (i in 0 until m) {
+            val f = freqs[i]
+            val ref = maxOf(f, 60f) / 300f
+            val hSrc = 1f / (1f + ref * ref) * Math.pow(ref.toDouble(), expo.toDouble()).toFloat()
+            val rad = maxOf(2f * kotlin.math.sin((Math.PI * f / sr).toFloat() + 1e-6f), 1e-5f)
+            h[i] = h[i] * hSrc * rad
+        }
+        var mx = 0f
+        for (i in 0 until m) if (h[i] > mx) mx = h[i]
+        if (mx > 0f) for (i in 0 until m) h[i] /= mx
+        return h
+    }
+
+    // ---------------------------------------------------------------- 合成
+    /**
+     * パラメータ列から波形を合成する（-1..1 の FloatArray）。
+     */
+    private fun nextPow2(v: Int): Int {
+        var n = 64
+        while (n < v) n = n shl 1
+        return n
+    }
+
+    fun synthesize(p: Params, seed: Long = 42L): FloatArray {
+        val sr = p.sr
+        val hop = (sr * HOP_MS / 1000f).toInt().coerceAtLeast(16)
+        val nFrames = p.frameCount
+        val n = nFrames * hop
+        if (n <= 0) return FloatArray(0)
+
+        // フレーム値をサンプル単位に線形補間
+        val f0 = interpFrames(p.f0, nFrames, hop, n)
+        val power = interpFrames(p.power, nFrames, hop, n)
+        val voicing = interpFrames(p.voicing, nFrames, hop, n)
+        val aspiration = interpFrames(p.aspiration, nFrames, hop, n)
+        val frication = interpFrames(p.frication, nFrames, hop, n)
+        val fricCenter = interpFrames(p.fricCenter, nFrames, hop, n)
+        val fricBw = interpFrames(p.fricBw, nFrames, hop, n)
+        val tilt = interpFrames(p.tilt, nFrames, hop, n)
+        val fscale = interpFrames(p.formantScale, nFrames, hop, n)
+
+        // ---- 励振源：位相蓄積 → インパルス列（2 点三角パルス）
+        val excitation = FloatArray(n)
+        var phase = 0.0
+        for (i in 0 until n) {
+            phase += maxOf(f0[i], 1e-3f) / sr
+            if (phase >= 1.0) {
+                phase -= 1.0
+                excitation[i] = 0.5f
+                if (i + 1 < n) excitation[i + 1] += 0.25f
+                if (i > 0) excitation[i - 1] += 0.25f
+            }
+        }
+        for (i in 0 until n) excitation[i] *= voicing[i] * power[i]
+
+        // ---- 声道フィルタ（時間変化する STFT フィルタ）
+        val voiced = applyTimeVaryingFilter(excitation, p, sr, hop, fscale, tilt)
+
+        // ---- 摩擦ノイズ
+        val rng = java.util.Random(seed)
+        val noise = FloatArray(n) { (rng.nextFloat() * 2f - 1f) }
+        val fricGain = FloatArray(n) { frication[it] * power[it] }
+        val fric = applyNoiseFilter(noise, fricGain, fricCenter, fricBw, power, sr, hop)
+
+        // ---- 息成分（有声源の振幅変調。周期性を壊さない）
+        applyBreathModulation(voiced, aspiration, voicing, sr, rng)
+
+        val y = FloatArray(n)
+        for (i in 0 until n) y[i] = voiced[i] + fric[i]
+        for (i in 0 until n) y[i] = kotlin.math.tanh(y[i] * 1.4f) * 0.85f
+        highpass(y, sr, 70f)
+        var peak = 0f
+        for (i in 0 until n) { val a = kotlin.math.abs(y[i]); if (a > peak) peak = a }
+        if (peak <= 0f) peak = 1f
+        val g = 0.92f / peak
+        for (i in 0 until n) y[i] *= g
+        return y
+    }
+
+    private fun interpFrames(src: FloatArray, nFrames: Int, hop: Int, n: Int): FloatArray {
+        val out = FloatArray(n)
+        for (i in 0 until n) {
+            val pos = i.toFloat() / hop - 0.5f
+            if (pos <= 0f) { out[i] = src[0]; continue }
+            if (pos >= nFrames - 1) { out[i] = src[nFrames - 1]; continue }
+            val i0 = pos.toInt()
+            val frac = pos - i0
+            out[i] = src[i0] * (1f - frac) + src[i0 + 1] * frac
+        }
+        return out
+    }
+
+    /** ハン窓＋FFT でフレーム単位に声道フィルタを掛け、重畳加算する。 */
+    private fun applyTimeVaryingFilter(
+        x: FloatArray, p: Params, sr: Int, hop: Int, fscale: FloatArray, tilt: FloatArray,
+    ): FloatArray {
+        val n = x.size
+        // FFT は基数 2 なので窓長を 2 のべき乗に切り上げる
+        val win = nextPow2(4 * hop)
+        val window = FloatArray(win) { 0.5f - 0.5f * kotlin.math.cos((2.0 * Math.PI * it / (win - 1)).toFloat()) }
+        val freqs = FloatArray(win / 2 + 1) { it.toFloat() * sr / win }
+
+        val paddedLen = n + 2 * win + hop
+        val padded = FloatArray(paddedLen)
+        System.arraycopy(x, 0, padded, win, n)
+        val out = FloatArray(paddedLen)
+        val norm = FloatArray(paddedLen)
+
+        val nFrames = p.frameCount
+        val total = (n + hop - 1) / hop + 2
+        val seg = FloatArray(win)
+        val specRe = FloatArray(win / 2 + 1)
+        val specIm = FloatArray(win / 2 + 1)
+        val y = FloatArray(win)
+
+        for (i in 0 until total) {
+            val start = i * hop + win / 2
+            for (k in 0 until win) {
+                val idx = start + k
+                seg[k] = if (idx in 0 until paddedLen) padded[idx] * window[k] else 0f
+            }
+
+            val fi = minOf(nFrames - 1, i)
+            val fmts = p.formants[fi]
+            val sIdx = minOf(fscale.size - 1, i * hop)
+            val fsc = fscale[sIdx]
+            val tl = tilt[sIdx]
+            val h = buildFilter(freqs, sr, fmts, fsc, tl)
+
+            fft(seg, specRe, specIm)
+            for (k in specRe.indices) { specRe[k] *= h[k]; specIm[k] *= h[k] }
+            // 実信号に戻す（エルミート対称）
+            val fullRe = FloatArray(win)
+            val fullIm = FloatArray(win)
+            for (k in specRe.indices) {
+                fullRe[k] = specRe[k]; fullIm[k] = specIm[k]
+                if (k in 1 until win / 2) {
+                    fullRe[win - k] = specRe[k]
+                    fullIm[win - k] = -specIm[k]
+                }
+            }
+            ifft(fullRe, fullIm)
+            for (k in 0 until win) y[k] = fullRe[k]
+
+            for (k in 0 until win) {
+                val idx = start + k
+                if (idx in 0 until paddedLen) {
+                    out[idx] += y[k] * window[k]
+                    norm[idx] += window[k] * window[k]
+                }
+            }
+        }
+        val res = FloatArray(n)
+        for (i in 0 until n) {
+            val v = out[win + i] / maxOf(norm[win + i], 1e-6f)
+            res[i] = v
+        }
+        return res
+    }
+
+    /** 時間変化バンドパスでノイズを整形（各フレームで RMS を揃える）。 */
+    private fun applyNoiseFilter(
+        noise: FloatArray, gain: FloatArray, center: FloatArray, bw: FloatArray,
+        power: FloatArray, sr: Int, hop: Int, targetRms: Float = 0.16f,
+    ): FloatArray {
+        val n = noise.size
+        val win = nextPow2(4 * hop)
+        val window = FloatArray(win) { 0.5f - 0.5f * kotlin.math.cos((2.0 * Math.PI * it / (win - 1)).toFloat()) }
+        val freqs = FloatArray(win / 2 + 1) { it.toFloat() * sr / win }
+        val paddedLen = n + 2 * win
+        val padded = FloatArray(paddedLen)
+        System.arraycopy(noise, 0, padded, win, n)
+        val out = FloatArray(paddedLen)
+        val norm = FloatArray(paddedLen)
+
+        val total = (n + hop - 1) / hop + 1
+        val seg = FloatArray(win)
+        val re = FloatArray(win / 2 + 1)
+        val im = FloatArray(win / 2 + 1)
+        val y = FloatArray(win)
+
+        for (i in 0 until total) {
+            val s0 = i * hop
+            val start = s0 + win - win / 2
+            for (k in 0 until win) {
+                val idx = start + k
+                seg[k] = if (idx in 0 until paddedLen) padded[idx] * window[k] else 0f
+            }
+            val si = minOf(s0, n - 1)
+            val g = gain[si]
+            if (g > 1e-3f) {
+                val c = center[si]
+                val b = maxOf(300f, bw[si])
+                fft(seg, re, im)
+                for (k in re.indices) {
+                    val d = (freqs[k] - c) / (b * 0.35f)
+                    val h = kotlin.math.exp(-0.5f * d * d)
+                    re[k] *= h; im[k] *= h
+                }
+                rebuildAndIfft(re, im, y, win)
+                var e = 0f
+                for (k in 0 until win) e += y[k] * y[k]
+                val rms = kotlin.math.sqrt(e / win) + 1e-9f
+                val gg = (targetRms / rms) * g
+                for (k in 0 until win) y[k] *= gg
+            } else {
+                java.util.Arrays.fill(y, 0f)
+            }
+            for (k in 0 until win) {
+                val idx = start + k
+                if (idx in 0 until paddedLen) {
+                    out[idx] += y[k] * window[k]
+                    norm[idx] += window[k] * window[k]
+                }
+            }
+        }
+        val res = FloatArray(n)
+        for (i in 0 until n) res[i] = out[win + i] / maxOf(norm[win + i], 1e-6f)
+        return res
+    }
+
+    /** 息っぽさを有声源の振幅変調として与える（周期性は保たれる）。 */
+    private fun applyBreathModulation(y: FloatArray, breath: FloatArray, voicing: FloatArray, sr: Int, rng: java.util.Random) {
+        var maxB = 0f
+        for (i in y.indices) {
+            val b = (breath[i] * voicing[i]).coerceIn(0f, 1.5f)
+            if (b > maxB) maxB = b
+        }
+        if (maxB < 1e-3f) return
+
+        val step = maxOf(1, sr / 120)
+        val nk = y.size / step + 2
+        var knots = FloatArray(nk) { rng.nextGaussian().toFloat() }
+        knots = smooth3(knots); knots = smooth3(knots)
+        var mean = 0f
+        for (v in knots) mean += v
+        mean /= nk
+        var varSum = 0f
+        for (v in knots) varSum += (v - mean) * (v - mean)
+        val std = kotlin.math.sqrt(varSum / nk) + 1e-9f
+
+        for (i in y.indices) {
+            val pos = i.toFloat() / step
+            val k0 = pos.toInt().coerceIn(0, nk - 1)
+            val k1 = (k0 + 1).coerceAtMost(nk - 1)
+            val f = pos - k0
+            val mod = ((knots[k0] * (1f - f) + knots[k1] * f) - mean) / std
+            val b = (breath[i] * voicing[i]).coerceIn(0f, 1.5f)
+            y[i] *= (1f + 0.35f * b * mod).coerceIn(0.2f, 1.8f)
+        }
+    }
+
+    private fun smooth3(x: FloatArray): FloatArray {
+        val out = FloatArray(x.size)
+        for (i in x.indices) {
+            val a = x[(i - 1).coerceAtLeast(0)]
+            val b = x[i]
+            val c = x[(i + 1).coerceAtMost(x.size - 1)]
+            out[i] = (a + b + c) / 3f
+        }
+        return out
+    }
+
+    /** 1 次ハイパス（DC と低域のゴロつき除去）。 */
+    private fun highpass(y: FloatArray, sr: Int, fc: Float) {
+        val a = kotlin.math.exp((-2.0 * Math.PI * fc / sr).toFloat())
+        var prevX = 0f
+        var prevY = 0f
+        for (i in y.indices) {
+            val x = y[i]
+            prevY = a * (prevY + x - prevX)
+            prevX = x
+            y[i] = prevY
+        }
+    }
+
+    // ---------------------------------------------------------------- FFT
+    /** in-place 基数 2 FFT（実数入力）。 */
+    private fun fft(real: FloatArray, outRe: FloatArray, outIm: FloatArray) {
+        val n = real.size
+        val re = FloatArray(n)
+        val im = FloatArray(n)
+        System.arraycopy(real, 0, re, 0, n)
+        fftComplex(re, im)
+        for (k in outRe.indices) { outRe[k] = re[k]; outIm[k] = im[k] }
+    }
+
+    private fun rebuildAndIfft(re: FloatArray, im: FloatArray, out: FloatArray, n: Int) {
+        val fullRe = FloatArray(n)
+        val fullIm = FloatArray(n)
+        for (k in re.indices) {
+            fullRe[k] = re[k]; fullIm[k] = im[k]
+            if (k in 1 until n / 2) { fullRe[n - k] = re[k]; fullIm[n - k] = -im[k] }
+        }
+        ifft(fullRe, fullIm)
+        System.arraycopy(fullRe, 0, out, 0, n)
+    }
+
+    private fun ifft(re: FloatArray, im: FloatArray) {
+        val n = re.size
+        for (i in im.indices) im[i] = -im[i]
+        fftComplex(re, im)
+        for (i in re.indices) { re[i] /= n; im[i] = -im[i] / n }
+    }
+
+    private fun fftComplex(re: FloatArray, im: FloatArray) {
+        val n = re.size
+        if (n <= 1) return
+        // ビット反転
+        var j = 0
+        for (i in 1 until n) {
+            var bit = n shr 1
+            while (j and bit != 0) { j = j xor bit; bit = bit shr 1 }
+            j = j or bit
+            if (i < j) {
+                var t = re[i]; re[i] = re[j]; re[j] = t
+                t = im[i]; im[i] = im[j]; im[j] = t
+            }
+        }
+        var len = 2
+        while (len <= n) {
+            val ang = -2.0 * Math.PI / len
+            val wr = kotlin.math.cos(ang.toFloat())
+            val wi = kotlin.math.sin(ang.toFloat())
+            var i = 0
+            while (i < n) {
+                var curR = 1f
+                var curI = 0f
+                for (k in 0 until len / 2) {
+                    val uR = re[i + k]; val uI = im[i + k]
+                    val vR = re[i + k + len / 2] * curR - im[i + k + len / 2] * curI
+                    val vI = re[i + k + len / 2] * curI + im[i + k + len / 2] * curR
+                    re[i + k] = uR + vR; im[i + k] = uI + vI
+                    re[i + k + len / 2] = uR - vR; im[i + k + len / 2] = uI - vI
+                    val nR = curR * wr - curI * wi
+                    curI = curR * wi + curI * wr
+                    curR = nR
+                }
+                i += len
+            }
+            len = len shl 1
+        }
+    }
+}

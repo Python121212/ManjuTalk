@@ -44,6 +44,14 @@ android {
         }
     }
 
+    // TTS エンジン（純粋な Kotlin）を JVM 上でテストするための設定。
+    // エンジンは android.* に依存しないので、単体テストで波形まで検証できる。
+    sourceSets {
+        getByName("test") {
+            java.srcDir("src/main/java/com/manjutalk/tts")
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -51,4 +59,12 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+
+    testOptions {
+        unitTests.all { it.testLogging { showStandardStreams = true } }
+    }
+}
+
+dependencies {
+    testImplementation("junit:junit:4.13.2")
 }
