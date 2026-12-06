@@ -350,10 +350,26 @@ def _plan_frames(moras: list[Mora], utt: Utterance, vp: VoiceProfile,
                         fr = tgt.frication * (0.75 + 0.25 * ramp) * fall
                         cl = 0.0
                         vo = tgt.voicing
-                    else:
+                    elif tgt.frication >= 0.5:
+                        # 破擦音（ち・つ など）：閉鎖 → バースト → 摩擦。
+                        # 摩擦が母音と重なったまま減衰すると「ジャリッ」
+                        # というノイズになるので、摩擦は最後の 15% で切る。
                         is_burst = frac > 0.55
+                        fall = min(1.0, (1.0 - frac) / 0.15)
                         vo = tgt.voicing
-                        fr = tgt.frication if is_burst else 0.0
+                        fr = tgt.frication * fall if is_burst else 0.0
+                        cl = tgt.closure * (1.0 - frac) if not is_burst else 0.0
+                    else:
+                        # 破裂音：閉鎖のあと 2〜5ms の短い衝撃（バースト）。
+                        # 20ms かけて徐々に立ち上げると衝撃にならず、
+                        # 「打点」が聞こえない。急峻に立ち上げてすぐ落とす。
+                        is_burst = frac > 0.62
+                        vo = tgt.voicing
+                        if is_burst:
+                            bf = (frac - 0.62) / 0.38          # バースト内 0..1
+                            fr = tgt.frication * max(0.0, 1.0 - bf * 1.6)
+                        else:
+                            fr = 0.0
                         cl = tgt.closure * (1.0 - frac) if not is_burst else 0.0
                     asp = tgt.aspiration * (0.4 + 0.6 * frac)
                     p = (1.0 - cl) * (vo if vo > 0 else 0.0) * pw
