@@ -226,7 +226,7 @@ class Params:
 
 
 # 摩擦音の音量を母音に対してどこまで許すか（これ以上は「ち」寄りに聞こえる）
-target_fric_ratio = 0.5
+target_fric_ratio = 1.0
 
 
 def synthesize(p: Params, seed: int = 0) -> np.ndarray:
@@ -262,6 +262,13 @@ def synthesize(p: Params, seed: int = 0) -> np.ndarray:
     out_voiced = _apply_time_varying_filter(
         glottal * voicing * power, p, sr, hop, fscale, tilt, interp)
 
+    # 声道フィルタのピーク正規化で有声源は 1/2000 まで小さくなる。
+    # 摩擦音と比べられるよう、ここで有声部を O(1) に戻しておく。
+    _vm = power > 0.25
+    if np.count_nonzero(_vm) > sr // 50:
+        _rv = float(np.sqrt((out_voiced[_vm] ** 2).mean())) + 1e-9
+        out_voiced = out_voiced * (0.28 / _rv)
+
     # ---- 摩擦ノイズ（子音）
     noise = rng.standard_normal(n)
     # 摩擦音は母音より小さめに。max_gain で「正規化による持ち上げ」を制限する。
@@ -287,25 +294,13 @@ def synthesize(p: Params, seed: int = 0) -> np.ndarray:
     fc_s = _smooth_frames(fric_center, 3)
     fb_s = _smooth_frames(fric_bw, 3)
     out_fric = _apply_noise_filter(noise, fric_gain, fc_s, fb_s, sr, hop)
-    # 帯域の中心が高いほど可聴帯域(500-4kHz)に入る割合が下がる。
-    # 中心 4400Hz は 30%、3400Hz は 82% なので、可聴帯域で揃えると
-    # 「さ」だけ 2.7 倍大きく聞こえていた。
-    # 全帯域で同じ音量になるよう、可聴帯域比のぶんだけ持ち上げる。
-    _aud = out_fric
-    _seg_i = int(len(_aud) * 0.05)
-    _seg = _aud[_seg_i:_seg_i + 4096]
-    if len(_seg) >= 2048:
-        _X = np.abs(np.fft.rfft(_seg * np.hanning(len(_seg)))) ** 2
-        _fr = np.fft.rfftfreq(len(_seg), 1.0 / sr)
-        _tot = float(_X.sum()) + 1e-12
-        _ratio = float(_X[(_fr >= 500.0) & (_fr < 4000.0)].sum()) / _tot
-        if _ratio > 0.05:
-            out_fric = out_fric / np.sqrt(_ratio)
+    _ = (fc_s, fb_s)  # 帯域はノイズフィルタ内で使い切っている
     # 摩擦音の音量は「gain=1 で合成したときの実測 RMS」を基準に決める。
     # フレームごとの正規化は窓の重なりで誤差が出て、窓長が変わると音量が
     # 大きくずれるため、実際に合成した波形から測る。
     # 可聴帯域（500-4000Hz）で測る：スマホのスピーカーは 4kHz 以上が
     # ほとんど出ないので、全帯域で揃えると摩擦音だけ聞こえなくなる。
+    fric_ratio_target = 1.0
     fric_peak = float(np.max(fric_gain))
     if fric_peak > 0.02:
         active = _first_active_span(fric_gain, thresh=0.5 * fric_peak)
@@ -317,25 +312,29 @@ def synthesize(p: Params, seed: int = 0) -> np.ndarray:
                 core[idx[q1:q3]] = True
             else:
                 core = active
-            cur = _band_rms(out_fric, core, sr, 500.0, 4000.0) + 1e-9
-            # 基準：有声フレームの可聴帯域 RMS の中央値
+            # 摩擦音の代表 RMS（鳴っている全区間・全帯域）
+            cur = float(np.sqrt((out_fric[active] ** 2).mean())) + 1e-9
+            # 基準：有声部全体の RMS。フォルマント形状で可聴帯域の
+            # エネルギーが 8 倍振れる（「さ」は低いフォルマントに集中）ため、
+            # 帯域で測ると摩擦音のレベルが母音に引きずられる。
             voiced_mask = (power > 0.3 * max(1e-6, float(np.max(power)))) & (fric_env_s < 0.05)
-            if np.count_nonzero(voiced_mask) > sr // 20:
-                ref = _band_rms(out_voiced, voiced_mask, sr, 500.0, 4000.0) + 1e-9
-            else:
-                ref = _band_rms(out_voiced, None, sr, 500.0, 4000.0) + 1e-9
+            if not voiced_mask.any():
+                voiced_mask = power > 0.3 * max(1e-6, float(np.max(power)))
+            ref = float(np.sqrt((out_voiced[voiced_mask] ** 2).mean())) + 1e-9
             if cur > 1e-6 and ref > 1e-6:
                 # 摩擦音は母音の target_fric_ratio 倍に合わせる。
-                # 以前は増幅を 6 倍で頭打ちにしていたため、ノイズ成分が
-                # 有声成分の 279 倍になり、最終段のピーク正規化で母音が
-                # 0.012 まで潰れていた（子音のある音は母音がほぼ無音）。
-                # 下限も 0.05 まで許して、必ず有声成分の近くに収める。
-                ratio = target_fric_ratio * ref / cur
-                out_fric = out_fric * float(np.clip(ratio, 0.5, 300.0))
+                # ここでは「有声成分に対する比」だけ決めておき、実際の
+                # スケーリングは最終段の後（有声部を 0.28 に正規化した後）で
+                # 行う。ここで掛けると、その後ろの正規化で有声部だけが
+                # 引き上げられ、摩擦音が取り残されて 1/17 に小さくなる。
+                fric_ratio_target = float(np.clip(target_fric_ratio * ref / cur, 0.002, 300.0))
 
     # ---- 息成分（breathiness）
     # ノイズを足すと周期性が壊れて「かすれ声」になるので、
     # 有声源の振幅をゆっくり揺らして息っぽさを出す（周期は保たれる）。
+    if fric_ratio_target != 1.0:
+        out_fric = out_fric * fric_ratio_target
+
     breath = np.clip(aspiration * voicing, 0.0, 1.5)
     out_voiced = out_voiced * _breath_modulation(breath, sr, rng)
 
@@ -371,6 +370,7 @@ def synthesize(p: Params, seed: int = 0) -> np.ndarray:
     if np.count_nonzero(voiced) > sr // 50:
         rms_v = float(np.sqrt((y[voiced] ** 2).mean())) + 1e-9
         y = y * (0.28 / rms_v)
+
     peak = float(np.max(np.abs(y)))
     if peak > 0.98:
         y = y * (0.98 / peak)
