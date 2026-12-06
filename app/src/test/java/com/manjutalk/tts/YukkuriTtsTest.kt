@@ -233,6 +233,11 @@ class YukkuriTtsTest {
             text = "ゆっくりしていってね！", voice = "marisa",
             speed = 0.8f, pitch = -2f, sr = 22050,
         )
+        run {
+            val uttM = TextParser.parse("ゆっくりしていってね！", "marisa", 0.8f, -2f, 0f, "normal", 0f)
+            val durs = uttM.moras.map { it.text to it.length }
+            report("marisa moras=" + durs.joinToString(",") { "${it.first}:${it.second}" })
+        }
         report("marisa frames=%d (python 313)".format(pm.frameCount))
         assertEquals("フレーム数（まりさ）: kotlin=${pm.frameCount} python=313", 313, pm.frameCount)
         var sm = 0.0
