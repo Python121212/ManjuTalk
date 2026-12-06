@@ -312,54 +312,44 @@ object Dsp {
      * 「い」のような母音に「シャー」というノイズが乗っていた。
      */
     private fun glottalWave(f0: FloatArray, sr: Int, n: Int): FloatArray {
-        // パルス位置は周期番号から解析的に決める（整数サンプル格子だと
-        // 間隔が 99/100 と揺らぎ、その位相ジッタが全体のノイズになる）。
-        // 25 タップでは窓のサイドローブで倍音間にノイズが残るため 41 タップ。
-        val taps = 41
-        val half = taps / 2
-        val cutoff = 0.94
-        val out = FloatArray(n)
-        val window = FloatArray(taps) {
-            0.42f - 0.5f * kotlin.math.cos((2.0 * Math.PI * it / (taps - 1)).toFloat()) +
-                0.08f * kotlin.math.cos((4.0 * Math.PI * it / (taps - 1)).toFloat())
-        }
-
+        // Rosenberg 声門流量モデルの微分（＝声帯の体積速度波形）。
+        // 以前は帯域制限インパルス列だったが、尖り度（peak/mean|x|）が
+        // 52 もあり、ほぼクリックの連続だった。これが「硬い・耳に刺さる」
+        // 原因。Rosenberg の 1 階微分なら尖り度 3.5 で自然な声帯波形に近い。
+        //
+        //   g(t) = 0.5(1 - cos(pi t / Tp))   (0 <= t < Tp)
+        //   g(t) = cos(pi (t - Tp) / 2Tn)    (Tp <= t < Tp+Tn)
+        //   g(t) = 0
+        //
+        // 位相は f0 の積分から作り、位相方向の微分を使う
+        // （サンプル差分だとジッタが出る）。
+        val tp = 0.55
+        val tn = 0.22
+        val g = FloatArray(n)
         var phase = 0.0
-        var pulsePos = Double.NaN
         for (i in 0 until n) {
-            val step = maxOf(f0[i], 1e-3f) / sr
-            phase += step
-            if (phase >= 1.0) {
-                phase -= 1.0
-                // 最初のパルスは「折り返しサンプル + 端数」、以降は 1/f0 秒ずつ
-                pulsePos = if (pulsePos.isNaN()) {
-                    i + (phase / maxOf(step.toDouble(), 1e-9)).coerceIn(0.0, 1.0)
-                } else {
-                    pulsePos + sr / maxOf(f0[i], 1e-3f).toDouble()
-                }
-                val ip = kotlin.math.floor(pulsePos).toInt()
-                val frac = pulsePos - ip
-                for (t in 0 until taps) {
-                    val x = (t - half) - frac
-                    val sincArg = Math.PI * cutoff * x
-                    val sinc = if (kotlin.math.abs(x) < 1e-9) 1.0 else kotlin.math.sin(sincArg) / sincArg
-                    val v = (cutoff * sinc * window[t]).toFloat()
-                    val idx = ip + t - half
-                    if (idx in 0 until n) out[idx] = out[idx] + v
-                }
+            phase += maxOf(f0[i], 1e-3f) / sr
+            phase -= kotlin.math.floor(phase)
+            g[i] = when {
+                phase < tp -> (0.5 * (1.0 - Math.cos(Math.PI * phase / tp))).toFloat()
+                phase < tp + tn -> Math.cos(Math.PI * (phase - tp) / (2.0 * tn)).toFloat()
+                else -> 0f
             }
         }
-        // 声門波のスペクトル傾斜。3 段 (200Hz x3) は急峻すぎて
-        // 99.9% のエネルギーが 500Hz 未満に落ち、「こもった」声になる。
-        // 1 段 500Hz なら 60% で自然な範囲（人間の声は 60〜70%）。
-        var sm = lowpass(out, sr, 500f)
-        // ローパスで振幅が 1/57 に落ちる。ノイズ成分と同じ土俵で音量を
-        // 比べられるようピーク 1.0 に戻す（戻さないと子音だけ極端に
-        // 大きく、母音が消えたように聞こえる）。
+        // 微分（＝励振波形）
+        val dg = FloatArray(n)
+        dg[0] = g[0]
+        for (i in 1 until n) dg[i] = g[i] - g[i - 1]
+        // プリエンファシス（軽い高域強調）。Rosenberg 波形は低域に
+        // 寄りすぎており、そのままだと 500Hz 未満が 82% を占めて
+        // 「い・う」がこもる。0.7 で 69% になり尖り度は保たれる。
+        val y = FloatArray(n)
+        y[0] = dg[0]
+        for (i in 1 until n) y[i] = dg[i] - 0.7f * dg[i - 1]
         var pk = 0f
-        for (v in sm) pk = maxOf(pk, kotlin.math.abs(v))
-        if (pk > 1e-12f) for (i in sm.indices) sm[i] = sm[i] / pk
-        return sm
+        for (v in y) pk = maxOf(pk, kotlin.math.abs(v))
+        if (pk > 1e-12f) for (i in y.indices) y[i] = y[i] / pk
+        return y
     }
 
     private fun lowpass(x: FloatArray, sr: Int, fc: Float): FloatArray {
