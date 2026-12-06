@@ -1,0 +1,448 @@
+"""
+テキスト → 合成パラメータ列（TTS のフロントエンド）。
+
+VOICEVOX 的な「F0 カーブ + パワー + 音素フレーム」を明示的に作る。
+このレイヤーだけ差し替えれば、将来 WORLD/ニューラル音響モデルにも接続できる。
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+import numpy as np
+
+from . import dsp
+from .text import Mora, Utterance, parse, to_hiragana
+
+# --------------------------------------------------------------------------
+# 声（キャラクタ）
+# --------------------------------------------------------------------------
+@dataclass
+class VoiceProfile:
+    name: str
+    f0_base: float        # 基本周波数（Hz）
+    formant_scale: float  # 声道長の逆数スケール（1.15 = 子供/女性寄り）
+    tilt: float           # スペクトル傾斜（大きいほど暗い）
+    vibrato_rate: float   # Hz
+    vibrato_depth: float  # 半音
+    jitter: float         # ゆらぎ（半音）
+
+
+VOICES: dict[str, VoiceProfile] = {
+    # ゆっくり霊夢：高め・明るい・やや鼻にかかる
+    "reimu": VoiceProfile("れいむ", f0_base=222.0, formant_scale=1.16, tilt=0.35,
+                          vibrato_rate=5.4, vibrato_depth=0.16, jitter=0.10),
+    # ゆっくり魔理沙：低め・落ち着き・少し濁る
+    "marisa": VoiceProfile("まりさ", f0_base=152.0, formant_scale=1.03, tilt=0.55,
+                           vibrato_rate=4.8, vibrato_depth=0.12, jitter=0.13),
+    # 汎用（男性寄り）
+    "low": VoiceProfile("low", f0_base=112.0, formant_scale=0.95, tilt=0.65,
+                        vibrato_rate=4.4, vibrato_depth=0.10, jitter=0.12),
+}
+VOICE_ALIASES = {
+    "れいむ": "reimu", "霊夢": "reimu", "reimu": "reimu",
+    "まりさ": "marisa", "魔理沙": "marisa", "marisa": "marisa",
+    "ゆっくり": "reimu",
+}
+
+# --------------------------------------------------------------------------
+# 感情スタイル（VOICEVOX のスタイルに相当）
+#   f0: 基本周波数の倍率        range: 抑揚の倍率
+#   rate: 話速の倍率（>1 で遅い） bright: 明るさ（正で明るい）
+#   power: 音量倍率             breath: 息成分
+#   vib: ビブラート倍率         rise: 文末の上がり
+# --------------------------------------------------------------------------
+STYLES: dict[str, dict[str, float]] = {
+    "normal":    dict(f0=1.00, range=1.00, rate=1.00, bright=0.00, power=1.00, breath=0.00, vib=1.00, rise=0.0),
+    "joy":       dict(f0=1.08, range=1.35, rate=0.93, bright=0.55, power=1.08, breath=0.05, vib=1.30, rise=1.2),
+    "fun":       dict(f0=1.05, range=1.30, rate=0.90, bright=0.45, power=1.05, breath=0.05, vib=1.20, rise=0.8),
+    "angry":     dict(f0=1.04, range=1.20, rate=0.92, bright=0.25, power=1.18, breath=0.10, vib=0.70, rise=-0.4),
+    "sad":       dict(f0=0.92, range=0.62, rate=1.16, bright=-0.45, power=0.82, breath=0.35, vib=0.60, rise=-1.2),
+    "shy":       dict(f0=1.03, range=0.85, rate=1.08, bright=-0.15, power=0.80, breath=0.30, vib=0.90, rise=0.4),
+    "troubled":  dict(f0=0.97, range=0.78, rate=1.05, bright=-0.25, power=0.88, breath=0.18, vib=0.80, rise=-0.6),
+    "surprised": dict(f0=1.12, range=1.45, rate=0.88, bright=0.60, power=1.10, breath=0.12, vib=0.60, rise=1.6),
+    "whisper":   dict(f0=1.00, range=0.80, rate=1.05, bright=-0.10, power=0.55, breath=1.60, vib=0.50, rise=0.0),
+}
+
+
+def _blend_style(name: str, strength: float) -> dict[str, float]:
+    s = STYLES.get(name, STYLES["normal"])
+    k = max(0.0, min(1.0, strength))
+    out = {}
+    for key, v in s.items():
+        base = STYLES["normal"][key]
+        out[key] = base + (v - base) * k
+    return out
+
+
+# --------------------------------------------------------------------------
+# フレーム生成
+# --------------------------------------------------------------------------
+MORA_SEC = 0.126          # 1モーラ長（速度 1.0）
+VOWEL_STEADY_RATIO = 0.62
+
+
+def _formant_scale_for_vowel(v: str, base: float) -> float:
+    # 母音ごとの微調整（AquesTalk 系の「明るい a」「暗い u」）
+    tweak = {"a": 1.00, "i": 1.03, "u": 0.97, "e": 1.00, "o": 0.98}[v]
+    return base * tweak
+
+
+@dataclass
+class PhraseInfo:
+    """ポーズで区切られたひとかたまり。"""
+
+    start: int          # モーラ index（含む）
+    end: int            # モーラ index（含まない）
+    accent: int         # アクセント核（このモーラの直後で下がる）
+    question: bool
+    exclaim: bool
+
+
+def _phrases(moras: list[Mora]) -> list[PhraseInfo]:
+    phrases: list[PhraseInfo] = []
+    start = 0
+    for idx, m in enumerate(moras):
+        if m.is_pause:
+            if idx > start:
+                phrases.append(_make_phrase(moras, start, idx))
+            start = idx + 1
+    if start < len(moras):
+        phrases.append(_make_phrase(moras, start, len(moras)))
+    return phrases
+
+
+def _make_phrase(moras: list[Mora], start: int, end: int) -> PhraseInfo:
+    # アクセント核：明示指定（accent != 0）を優先、無ければ簡易推定
+    accent = -1
+    for i in range(start, end):
+        if moras[i].accent != 0:
+            accent = i
+            break
+    if accent < 0:
+        accent = _guess_accent(moras, start, end)
+
+    question = False
+    exclaim = False
+    if end - 1 >= start:
+        last_text = moras[end - 1].text
+        question = last_text in ("?", "？")
+        exclaim = last_text in ("!", "！")
+    return PhraseInfo(start=start, end=end, accent=accent, question=question, exclaim=exclaim)
+
+
+def _guess_accent(moras: list[Mora], start: int, end: int) -> int:
+    """
+    簡易アクセント推定（日本語の「頭高・中高・平板」をゆるく再現）。
+
+    * 2モーラ以下：平板
+    * 語頭が無声子音のみで始まる長い語：中高（後ろから2番目あたりで下がる）
+    * それ以外：頭高気味に1モーラ目で下げる
+    AquesTalk も辞書なしでは似た近似をしており、不自然さは出にくい。
+    """
+    n = end - start
+    if n <= 2:
+        return -1
+    first = moras[start]
+    if first.consonant in ("k", "s", "t", "h", "p", "c", "f"):
+        return start + max(1, n - 2)
+    return start
+
+
+def _mora_dur(m: Mora, speed: float, style_rate: float) -> float:
+    base = MORA_SEC * speed * style_rate
+    if m.special == "sokuon":
+        return base * 0.72
+    if m.special == "hatsuon":
+        return base * 0.85
+    return base * m.length
+
+
+def _cons_dur(cons: str, speed: float, style_rate: float) -> float:
+    if cons in dsp.CONSONANTS:
+        d = dsp.CONSONANTS[cons][0] / 1000.0
+        return min(d * speed * style_rate, _MORA_CAP)
+    return 0.0
+
+
+_MORA_CAP = 0.20
+
+
+def build_params(utt: Utterance, *, sr: int = 22050, text: str = "") -> dsp.Params:
+    """Utterance から合成パラメータを作る。"""
+    voice_name = VOICE_ALIASES.get(utt.voice, utt.voice)
+    vp = VOICES.get(voice_name, VOICES["reimu"])
+
+    style = _blend_style("normal", 0.0)
+    # 文全体の感情（最初のモーラの感情を基本に、文中で変化させる）
+    moras = utt.moras
+    frames: int = 0
+
+    # ---- 各モーラのフレーム列を作る
+    plans = _plan_frames(moras, utt, vp, sr)
+    total_frames = sum(p["frames"] for p in plans) + 8
+
+    f0 = np.zeros(total_frames)
+    power = np.zeros(total_frames)
+    voicing = np.zeros(total_frames)
+    aspiration = np.zeros(total_frames)
+    frication = np.zeros(total_frames)
+    fric_center = np.zeros(total_frames)
+    fric_bw = np.zeros(total_frames)
+    nasal = np.zeros(total_frames)
+    tilt = np.full(total_frames, vp.tilt)
+    fscale = np.full(total_frames, vp.formant_scale)
+    vowel: list[str | None] = [None] * total_frames
+    formants: list[list[tuple[float, float, float]]] = [
+        list(dsp.VOWEL_FORMANTS["a"]) for _ in range(total_frames)
+    ]
+
+    # 感情のスタイル倍率（モーラごとに補間）
+    for plan in plans:
+        s, n = plan["start"], plan["frames"]
+        if n <= 0:
+            continue
+        e, ns = s + n, n
+        for k in range(n):
+            idx = s + k
+            if idx >= total_frames:
+                break
+            f0[idx] = plan["f0"]
+            power[idx] = plan["power"]
+            voicing[idx] = plan["voicing"]
+            aspiration[idx] = plan["aspiration"]
+            frication[idx] = plan["frication"]
+            fric_center[idx] = plan["fric_center"]
+            fric_bw[idx] = plan["fric_bw"]
+            nasal[idx] = plan["nasal"]
+            tilt[idx] = plan["tilt"]
+            fscale[idx] = plan["fscale"]
+            vowel[idx] = plan["vowel"]
+            formants[idx] = plan["formants"]
+
+    # ---- 有声フレームの F0 をなめらかに（ポーズをまたがない）
+    f0 = _smooth_f0(f0)
+    power = _smooth(power, 2)
+    voicing = _smooth(voicing, 1)
+    aspiration = _smooth(aspiration, 1)
+    frication = _smooth(frication, 1)
+
+    # 末尾の無音を追加
+    tail = 6
+    pad = lambda a: np.concatenate([a, np.zeros(tail)])
+    f0 = pad(f0); power = pad(power); voicing = pad(voicing)
+    aspiration = pad(aspiration); frication = pad(frication)
+    nasal = pad(nasal); fric_center = pad(fric_center); fric_bw = pad(fric_bw)
+    tilt = pad(tilt); fscale = pad(fscale)
+    vowel = vowel + [None] * tail
+    formants = formants + [list(dsp.VOWEL_FORMANTS["a"])] * tail
+
+    return dsp.Params(sr=sr, f0=f0, power=power, vowel=vowel, formants=formants,
+                      voicing=voicing, aspiration=aspiration, frication=frication,
+                      fric_center=fric_center, fric_bw=fric_bw, nasal=nasal,
+                      tilt=tilt, formant_scale=fscale)
+
+
+def _plan_frames(moras: list[Mora], utt: Utterance, vp: VoiceProfile,
+                 sr: int) -> list[dict]:
+    """モーラ列 → フレーム単位の計画（F0 は後で曲線を当てる）。"""
+    plans: list[dict] = []
+    phrases = _phrases(moras)
+
+    # 文全体の感情（モーラ単位で保持されている）
+    for ph in phrases:
+        # フレーズ内のモーラ長を先に確定
+        durs = []
+        for i in range(ph.start, ph.end):
+            m = moras[i]
+            st = _blend_style(m.emotion, m.strength if m.strength > 0 else 0.0)
+            dur = _mora_dur(m, utt.speed, st["rate"])
+            durs.append(dur)
+
+        # フレーズ内の位置（0..1）
+        total = sum(durs) or 1.0
+        pos = 0.0
+        for k, i in enumerate(range(ph.start, ph.end)):
+            m = moras[i]
+            st = _blend_style(m.emotion, m.strength if m.strength > 0 else 0.0)
+            dur = durs[k]
+            rel = (pos + dur / 2) / total
+            pos += dur
+
+            base_f0 = vp.f0_base * utt.f0_scale * st["f0"]
+            pitch = _phrase_f0_semitones(ph, i, rel, st)
+            f0v = base_f0 * (2.0 ** (pitch / 12.0))
+            f0v *= 2.0 ** ((utt.pitch_shift + m.accent) / 12.0)
+            f0v = float(np.clip(f0v, 60.0, 700.0))
+
+            bright = st["bright"] + utt.volume_db * 0.0
+            tilt_v = vp.tilt - 0.55 * bright
+            fsc = _formant_scale_for_vowel(m.vowel or "a", vp.formant_scale) * (1.0 + 0.05 * bright)
+            pw = st["power"]
+
+            if m.is_pause:
+                n = max(1, int(round(m.pause_sec / (dsp.FRAME_MS / 1000))))
+                plans.append(dict(start=0, frames=n, f0=0.0, power=0.0, voicing=0.0,
+                                  aspiration=0.0, frication=0.0, fric_center=0.0,
+                                  fric_bw=0.0, nasal=0.0, tilt=tilt_v, fscale=fsc,
+                                  vowel=None, formants=list(dsp.VOWEL_FORMANTS["a"])))
+                continue
+
+            if m.special == "sokuon":
+                n = max(1, int(round(dur / (dsp.FRAME_MS / 1000))))
+                # 促音：閉鎖（無音に近い）だが声帯は止めない
+                plans.append(dict(start=0, frames=n, f0=f0v * 0.98, power=0.05 * pw,
+                                  voicing=0.05, aspiration=0.0, frication=0.0,
+                                  fric_center=0.0, fric_bw=0.0, nasal=0.0,
+                                  tilt=tilt_v, fscale=fsc, vowel=None,
+                                  formants=dsp.HATSUON["default"].formants))
+                continue
+
+            if m.special == "hatsuon":
+                n = max(1, int(round(dur / (dsp.FRAME_MS / 1000))))
+                tgt = dsp.HATSUON["default"]
+                plans.append(dict(start=0, frames=n, f0=f0v, power=0.75 * pw,
+                                  voicing=tgt.voicing, aspiration=0.05,
+                                  frication=0.0, fric_center=0.0, fric_bw=0.0,
+                                  nasal=tgt.nasal, tilt=tilt_v + 0.15,
+                                  fscale=fsc, vowel=None, formants=tgt.formants))
+                continue
+
+            cons = m.consonant
+            vow = m.vowel or "a"
+            vowel_f = list(dsp.VOWEL_FORMANTS[vow])
+
+            if cons and cons in dsp.CONSONANTS:
+                cdur, tgt = dsp.CONSONANTS[cons]
+                cdur = min(cdur / 1000.0, dur * 0.65)
+                n = max(1, int(round(cdur / (dsp.FRAME_MS / 1000))))
+
+                # 子音のフォルマントは後続母音へ寄せる（調音結合）
+                cf = _blend_formants(tgt.formants, vowel_f, 0.35)
+                # 破裂音：前半は閉鎖、後半にバースト
+                for k in range(n):
+                    frac = k / max(1, n - 1)
+                    is_burst = frac > 0.55
+                    vo = tgt.voicing
+                    fr = tgt.frication if is_burst else 0.0
+                    asp = tgt.aspiration * (0.4 + 0.6 * frac)
+                    cl = tgt.closure * (1.0 - frac) if not is_burst else 0.0
+                    p = (1.0 - cl) * (vo if vo > 0 else 0.0) * pw
+                    plans.append(dict(start=0, frames=1, f0=f0v,
+                                      power=max(0.12 * pw, p),
+                                      voicing=vo, aspiration=asp,
+                                      frication=fr,
+                                      fric_center=tgt.fric_center,
+                                      fric_bw=max(400.0, tgt.fric_bw),
+                                      nasal=tgt.nasal, tilt=tilt_v,
+                                      fscale=fsc, vowel=cons,
+                                      formants=cf))
+                # 母音区間
+                vdur = max(0.02, dur - cdur)
+            else:
+                vdur = dur
+
+            nv = max(1, int(round(vdur / (dsp.FRAME_MS / 1000))))
+            for k in range(nv):
+                frac = k / max(1, nv - 1)
+                # 母音の立ち上がり・減衰（AquesTalk はここが明瞭さの鍵）
+                env = min(1.0, frac / 0.12 + 0.35) * min(1.0, (1.0 - frac) / 0.15 + 0.55)
+                env = max(0.75, min(1.0, env))
+                plans.append(dict(start=0, frames=1, f0=f0v,
+                                  power=pw * env,
+                                  voicing=1.0, aspiration=0.02 + 0.5 * _blend_style(m.emotion, m.strength)["breath"],
+                                  frication=0.0, fric_center=0.0, fric_bw=0.0,
+                                  nasal=0.0, tilt=tilt_v, fscale=fsc,
+                                  vowel=vow, formants=vowel_f))
+
+    # 連番を振る
+    idx = 0
+    for p in plans:
+        p["start"] = idx
+        idx += p["frames"]
+    return plans
+
+
+def _blend_formants(a, b, k: float):
+    n = min(len(a), len(b))
+    out = []
+    for i in range(n):
+        out.append((a[i][0] * (1 - k) + b[i][0] * k,
+                    a[i][1] * (1 - k) + b[i][1] * k,
+                    a[i][2] * (1 - k) + b[i][2] * k))
+    return out
+
+
+def _phrase_f0_semitones(ph: PhraseInfo, idx: int, rel: float, st: dict) -> float:
+    """
+    フレーズ内の F0（半音、基準 0）。
+    日本語のアクセント：アクセント核まで高く、直後に下げる。
+    文末が疑問形なら上げる。
+    """
+    rng = st["range"]
+    decl = -0.9 * rel            # 時間と共に自然に下がる
+    if ph.accent >= 0:
+        if idx <= ph.accent:
+            # 頭高：語頭から高く、中高：上昇してから核
+            if idx == ph.start and ph.accent > ph.start:
+                base = 1.4
+            else:
+                base = 2.4
+            pitch = base * rng
+        else:
+            pitch = -1.1 * rng
+    else:
+        # 平板：ゆるく高いまま
+        pitch = 1.1 * rng
+
+    # 文末処理
+    if ph.question:
+        if rel > 0.55:
+            pitch += (rel - 0.55) / 0.45 * (3.2 * rng + st["rise"])
+    elif ph.exclaim:
+        if rel > 0.75:
+            pitch += (rel - 0.75) / 0.25 * (1.2 * rng)
+
+    return pitch + decl + 0.5
+
+
+def _smooth(x: np.ndarray, n: int) -> np.ndarray:
+    if n <= 0 or len(x) < 3:
+        return x
+    k = np.ones(2 * n + 1) / (2 * n + 1)
+    pad = np.pad(x, (n, n), mode="edge")
+    return np.convolve(pad, k, mode="valid")[: len(x)]
+
+
+def _smooth_f0(f0: np.ndarray) -> np.ndarray:
+    """有声区間だけを滑らかにする（ポーズをまたいで 0 に引っ張らない）。"""
+    out = f0.copy()
+    voiced = f0 > 20
+    if not voiced.any():
+        return out
+    # 連続区間ごとに平滑化
+    idx = np.where(voiced)[0]
+    splits = np.where(np.diff(idx) > 1)[0]
+    groups = np.split(idx, splits + 1)
+    for g in groups:
+        seg = f0[g]
+        if len(seg) < 3:
+            continue
+        sm = _smooth(seg, 2)
+        # 平均を保つ
+        sm = sm + (seg.mean() - sm.mean())
+        out[g] = sm
+    return out
+
+
+# --------------------------------------------------------------------------
+# 便利関数
+# --------------------------------------------------------------------------
+def text_to_params(text: str, *, voice: str = "reimu", speed: float = 1.0,
+                   pitch: float = 0.0, volume: float = 0.0,
+                   emotion: str = "normal", strength: float = 0.0,
+                   sr: int = 22050) -> dsp.Params:
+    utt = parse(text, voice=voice, speed=speed, pitch_shift=pitch,
+                volume_db=volume, emotion=emotion, strength=strength)
+    return build_params(utt, sr=sr, text=text)
