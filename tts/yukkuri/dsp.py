@@ -217,6 +217,10 @@ class Params:
     formant_scale: np.ndarray
 
 
+# 摩擦音の音量を母音に対してどこまで許すか（これ以上は「ち」寄りに聞こえる）
+target_fric_ratio = 0.75
+
+
 def synthesize(p: Params, seed: int = 0) -> np.ndarray:
     """パラメータ列から波形を作る。"""
     sr = p.sr
@@ -261,10 +265,24 @@ def synthesize(p: Params, seed: int = 0) -> np.ndarray:
     # 「し」が破擦音「ち」のように聞こえる。
     fric_gain = np.power(np.clip(fric_env * power, 0.0, 1.5), 0.7)
     # 中心周波数・帯域も滑らかに（段差があるとバンドが飛んでクリックになる）
+    # target_rms は「gain=1 のときの摩擦音の音量」。0.06 程度が母音と同程度になる。
+    # 以前 0.075 にしていたが、正規化で 6 倍近く持ち上げられて摩擦音が
+    # 母音の 2 倍の音量になり、「し」が破擦音「ち」のように聞こえていた。
     out_fric = _apply_noise_filter(noise, fric_gain,
                                    _smooth_frames(fric_center, 3),
                                    _smooth_frames(fric_bw, 3),
-                                   sr, hop, target_rms=0.10, max_gain=0.75)
+                                   sr, hop)
+    # 摩擦音の音量を「実際の出力」で揃える。
+    # フレームごとの正規化は窓の重なりで誤差が出て、フレーム長や窓長が
+    # 変わると音量が大きくずれる（Python と Kotlin で差が出ていた）。
+    # 有声部の RMS を基準に、摩擦区間のピークを target_ratio 倍に抑える。
+    fric_peak = float(np.max(fric_gain))
+    if fric_peak > 0.05:
+        active = fric_gain > 0.5 * fric_peak
+        cur = float(np.sqrt((out_fric[active] ** 2).mean())) + 1e-9
+        voiced_rms = float(np.sqrt((out_voiced ** 2).mean())) + 1e-9
+        if cur > 0:
+            out_fric = out_fric * min(3.0, target_fric_ratio * voiced_rms / cur)
 
     # ---- 息成分（breathiness）
     # ノイズを足すと周期性が壊れて「かすれ声」になるので、

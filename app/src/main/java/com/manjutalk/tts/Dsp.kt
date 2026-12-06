@@ -237,9 +237,12 @@ object Dsp {
             Math.pow(minOf(fricEnv[it] * power[it], 1.5f).toDouble().coerceAtLeast(0.0), 0.7).toFloat()
         }
         // 中心周波数・帯域も滑らかに（段差があるとバンドが飛んでクリックになる）
-        val fric = applyNoiseFilter(noise, fricGain2,
-            smoothFrames(fricCenter, 3), smoothFrames(fricBw, 3), power, sr, hop,
-            targetRms = 0.10f, maxGain = 0.75f)
+        val fric0 = applyNoiseFilter(noise, fricGain2,
+            smoothFrames(fricCenter, 3), smoothFrames(fricBw, 3), power, sr, hop)
+        // 摩擦音の音量を「実際の出力」で揃える。
+        // フレームごとの正規化は窓の重なりで誤差が出て、窓長が変わると
+        // 音量が大きくずれる（Python と Kotlin で差が出ていた）。
+        val fric = scaleFricative(fric0, voiced, fricGain2)
 
         // ---- 息成分（有声源の振幅変調。周期性を壊さない）
         applyBreathModulation(voiced, aspiration, voicing, sr, rng)
@@ -482,6 +485,39 @@ object Dsp {
             y[i] = y[i] * (1f + 0.35f * b * mod).coerceIn(0.2f, 1.8f)
         }
     }
+
+    /**
+     * 摩擦音を有声部の音量に合わせてスケーリングする。
+     *
+     * 摩擦区間（ゲインが最大の半分以上）の RMS を、有声部の RMS の
+     * [FRIC_RATIO] 倍に揃える。これがないと、フレーム長や窓長の違いで
+     * 摩擦音が母音の 2 倍になったり、逆に小さすぎたりする。
+     */
+    private fun scaleFricative(fric: FloatArray, voiced: FloatArray, gain: FloatArray): FloatArray {
+        var peak = 0f
+        for (g in gain) if (g > peak) peak = g
+        if (peak <= 0.05f) return fric
+
+        var num = 0.0
+        var den = 0
+        for (i in fric.indices) {
+            if (gain[i] > 0.5f * peak) { num += fric[i].toDouble() * fric[i]; den++ }
+        }
+        if (den == 0) return fric
+        val cur = Math.sqrt(num / den)
+        if (cur <= 1e-9) return fric
+
+        var vnum = 0.0
+        for (v in voiced) vnum += v.toDouble() * v
+        val voicedRms = Math.sqrt(vnum / voiced.size.coerceAtLeast(1))
+        if (voicedRms <= 1e-9) return fric
+
+        val k = minOf(3.0, FRIC_RATIO * voicedRms / cur).toFloat()
+        return FloatArray(fric.size) { fric[it] * k }
+    }
+
+    /** 摩擦音の音量を母音に対してどこまで許すか（これ以上は「ち」寄りに聞こえる）。 */
+    private const val FRIC_RATIO = 0.75
 
     /** フレーム列の移動平均（エンベロープの段差＝クリック防止）。 */
     private fun smoothFrames(x: FloatArray, n: Int): FloatArray {

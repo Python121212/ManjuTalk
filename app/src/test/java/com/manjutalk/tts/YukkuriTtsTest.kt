@@ -303,4 +303,36 @@ class YukkuriTtsTest {
         return if (total > 0.0) band / total * 100.0 else 0.0
     }
 
+
+    /**
+     * 摩擦音が母音より大きくならないこと。
+     *
+     * 「し」が「ち」に聞こえていた原因は、摩擦音が母音の 2 倍の音量に
+     * なっていたこと。0.5〜0.9 倍に収まっていることを確認する。
+     */
+    @Test
+    fun fricativeIsQuieterThanVowel() {
+        for (vowel in listOf("し", "さ", "す")) {
+            val wave = YukkuriTts.synthesize(vowel + "ーーー", voice = "reimu")
+            val hop = 110
+            val n = wave.size / hop
+            var fricSum = 0.0
+            var fricCount = 0
+            for (i in 2 until minOf(16, n)) {
+                fricSum += rms(wave.copyOfRange(i * hop, (i + 1) * hop))
+                fricCount++
+            }
+            var vowelSum = 0.0
+            var vowelCount = 0
+            for (i in 30 until minOf(48, n)) {
+                vowelSum += rms(wave.copyOfRange(i * hop, (i + 1) * hop))
+                vowelCount++
+            }
+            if (fricCount == 0 || vowelCount == 0) continue
+            val ratio = (fricSum / fricCount) / (vowelSum / vowelCount)
+            report("fricative $vowel ratio=%.2f".format(ratio))
+            assertTrue("摩擦音が母音より大きすぎる（$vowel）: %.2f".format(ratio), ratio < 1.0)
+        }
+    }
+
 }

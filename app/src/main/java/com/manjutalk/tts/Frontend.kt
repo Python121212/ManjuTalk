@@ -253,13 +253,27 @@ object Frontend {
                     val cdur = minOf(tgt.durMs.toDouble() / 1000.0, dur * 0.65)
                     val n = maxOf(1, framesOf(cdur))
                     val cf = blendFormants(tgt.formants, vowelF, 0.35f)
+                    // 摩擦音（closure が小さいもの）は「無音＋摩擦」にしない。
+                    // 同じ扱いにすると「無音 → 破裂 → 摩擦」という破擦音の
+                    // 構造になり、「し」が「ち」に聞こえる。
+                    val isFricative = tgt.closure < 0.30f
                     for (k in 0 until n) {
                         val frac = k.toFloat() / maxOf(1, n - 1)
-                        val isBurst = frac > 0.55f
-                        val vo = tgt.voicing
-                        val fr = if (isBurst) tgt.frication else 0f
+                        val vo: Float
+                        val fr: Float
+                        val cl: Float
+                        if (isFricative) {
+                            // 立ち上がりから摩擦が始まり、母音へなめらかに移る
+                            vo = tgt.voicing
+                            fr = tgt.frication * minOf(1f, 0.45f + 0.55f * frac)
+                            cl = 0f
+                        } else {
+                            val isBurst = frac > 0.55f
+                            vo = tgt.voicing
+                            fr = if (isBurst) tgt.frication else 0f
+                            cl = if (!isBurst) tgt.closure * (1f - frac) else 0f
+                        }
                         val asp = tgt.aspiration * (0.4f + 0.6f * frac)
-                        val cl = if (!isBurst) tgt.closure * (1f - frac) else 0f
                         val p = (1f - cl) * (if (vo > 0f) vo else 0f) * pw
                         plans.add(Plan(0, 1, f0v, maxOf(0.12f * pw, p), vo, asp, fr,
                             tgt.fricCenter, maxOf(400f, tgt.fricBw), tgt.nasal, tiltV, fsc, cf))
