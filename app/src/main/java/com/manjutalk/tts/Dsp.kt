@@ -221,6 +221,23 @@ object Dsp {
         // ---- 声道フィルタ（時間変化する STFT フィルタ）
         val voiced = applyTimeVaryingFilter(excitation, p, sr, hop, fscale, tilt)
 
+        // 声道フィルタのピーク正規化で有声源は 1/2000 まで小さくなる。
+        // 摩擦音と比べられるよう、ここで有声部を O(1) に戻しておく。
+        run {
+            var sum = 0.0
+            var cnt = 0
+            for (i in 0 until n) {
+                if (power[i] > 0.25f) { sum += voiced[i].toDouble() * voiced[i]; cnt++ }
+            }
+            if (cnt > sr / 50) {
+                val rv = Math.sqrt(sum / cnt)
+                if (rv > 1e-9) {
+                    val g = (0.28 / rv).toFloat()
+                    for (i in 0 until n) voiced[i] = voiced[i] * g
+                }
+            }
+        }
+
         // ---- 摩擦ノイズ
         val rng = java.util.Random(seed)
         val noise = FloatArray(n) { (rng.nextFloat() * 2f - 1f) }
@@ -264,18 +281,6 @@ object Dsp {
         // 最終ゲインは「有声部の RMS」で決める。全体のピークで正規化すると
         // 摩擦音やバーストの尖ったピークに引っ張られ、母音が潰れる
         // （子音のある音だけ母音が 1/40 になっていた）。
-        var vSum = 0.0
-        var vCnt = 0
-        for (i in 0 until n) {
-            if (power[i] > 0.25f) { vSum += y[i].toDouble() * y[i]; vCnt++ }
-        }
-        if (vCnt > sr / 50) {
-            val rmsV = Math.sqrt(vSum / vCnt)
-            if (rmsV > 1e-9) {
-                val gv = (0.28 / rmsV).toFloat()
-                for (i in 0 until n) y[i] = y[i] * gv
-            }
-        }
         var peak = 0f
         for (i in 0 until n) { val a = kotlin.math.abs(y[i]); if (a > peak) peak = a }
         if (peak > 0.98f) {
@@ -552,32 +557,30 @@ object Dsp {
         if (peak <= 0.02f) return fric
 
         val active = firstActiveSpan(gain, 0.5f * peak) ?: return fric
-        val core = coreSpan(active)
-        val fricBand = bandPass(fric, 500.0, 4000.0)
+        // 摩擦音の代表 RMS（鳴っている全区間・全帯域）
         var num = 0.0
         var den = 0
-        for (i in core.indices) {
-            if (core[i]) { num += fricBand[i].toDouble() * fricBand[i]; den++ }
+        for (i in active.indices) {
+            if (active[i]) { num += fric[i].toDouble() * fric[i]; den++ }
         }
         if (den == 0) return fric
         val cur = Math.sqrt(num / den)
         if (cur <= 1e-6) return fric
 
-        val ref = rmsOf(bandPass(voiced, 500.0, 4000.0))
+        // 基準は有声部全体の RMS。フォルマント形状で可聴帯域の
+        // エネルギーが 8 倍振れる（「さ」は低いフォルマントに集中）ため、
+        // 帯域で測ると摩擦音のレベルが母音に引きずられる。
+        var sum = 0.0
+        var cnt = 0
+        for (i in voiced.indices) { sum += voiced[i].toDouble() * voiced[i]; cnt++ }
+        if (cnt == 0) return fric
+        val ref = Math.sqrt(sum / cnt)
         if (ref <= 1e-6) return fric
 
-        // 帯域の中心が高いほど可聴帯域(500-4kHz)に入る割合が下がる
-        // （4400Hz は 30%、3400Hz は 82%）。可聴域で揃えると「さ」だけ
-        // 2.7 倍大きく聞こえるので、全帯域で同じ音量になるよう補正する。
-        // 可聴域(500-4kHz)のエネルギー比。低域を除いた信号を基準にする
-        // （bandPass は 500Hz 未満を落とすので、その出力同士で比べる）。
-        val lo = bandPass(fric, 0.0, 8000.0)
-        val hi = bandPass(fric, 500.0, 4000.0)
-        val ref2 = rmsOf(lo)
-        var audRatio = 1.0
-        if (ref2 > 1e-9) audRatio = (rmsOf(hi) / ref2).coerceIn(0.02, 1.0)
-        var k = (FRIC_RATIO * ref / cur).coerceIn(0.5, 300.0).toFloat()
-        if (audRatio > 0.05) k = (k / Math.sqrt(audRatio)).toFloat()
+        // cur も ref も可聴帯域(500-4kHz)で測っているので、この比だけで
+        // 摩擦音は母音の FRIC_RATIO 倍になる。追加の帯域補正は不要
+        // （以前かけていたら正規化を打ち消していた）。
+        val k = (FRIC_RATIO * ref / cur).coerceIn(0.002, 300.0).toFloat()
         return FloatArray(fric.size) { fric[it] * k }
     }
 
@@ -639,7 +642,7 @@ object Dsp {
     private const val SR_FOR_BAND = 22050.0
 
     /** 摩擦音の音量を母音に対してどこまで許すか（これ以上は「ち」寄りに聞こえる）。 */
-    private const val FRIC_RATIO = 0.5
+    private const val FRIC_RATIO = 1.0
 
     /** フレーム列の移動平均（エンベロープの段差＝クリック防止）。 */
     private fun smoothFrames(x: FloatArray, n: Int): FloatArray {
