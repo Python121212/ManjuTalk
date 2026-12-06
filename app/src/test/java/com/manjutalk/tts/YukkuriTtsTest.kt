@@ -335,4 +335,22 @@ class YukkuriTtsTest {
         }
     }
 
+
+    /**
+     * 摩擦音（し・さ・す）のエネルギーが可聴帯域（500-4000Hz）に残っていること。
+     *
+     * 中心 6.2kHz にしていた頃は可聴域に 0.6% しかなく、スマホの
+     * スピーカーでは「無音」になっていた。
+     */
+    @Test
+    fun fricativeEnergyIsAudible() {
+        for (vowel in listOf("し", "さ", "す")) {
+            val wave = YukkuriTts.synthesize(vowel + "ーーー", voice = "reimu")
+            val head = wave.copyOfRange(0, minOf(wave.size, 1764))
+            val ratio = bandEnergyRatio(head, 500f, 4000f)
+            report("audible $vowel 500-4kHz=%.1f%%".format(ratio))
+            assertTrue("摩擦音が可聴帯域にほとんど無い（$vowel）: %.1f%%".format(ratio), ratio > 15.0)
+        }
+    }
+
 }

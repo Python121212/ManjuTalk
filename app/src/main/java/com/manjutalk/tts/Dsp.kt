@@ -79,11 +79,11 @@ object Dsp {
         "p" to ConsonantTarget(55f, vowel("a"), voicing = 0f, closure = 0.90f, frication = 0.30f, fricCenter = 1500f, fricBw = 1200f),
         "b" to ConsonantTarget(45f, vowel("a"), voicing = 0.30f, closure = 0.60f, frication = 0.22f, fricCenter = 1300f, fricBw = 1100f, nasal = 0.22f),
         // 破擦音
-        "c" to ConsonantTarget(62f, vowel("i"), voicing = 0f, closure = 0.62f, frication = 0.70f, fricCenter = 4200f, fricBw = 1700f),
+        "c" to ConsonantTarget(62f, vowel("i"), voicing = 0f, closure = 0.62f, frication = 0.70f, fricCenter = 3900f, fricBw = 1800f),
         "j" to ConsonantTarget(60f, vowel("i"), voicing = 0.30f, closure = 0.45f, frication = 0.55f, fricCenter = 3000f, fricBw = 1700f),
         "z" to ConsonantTarget(65f, vowel("u"), voicing = 0.35f, frication = 0.60f, fricCenter = 4200f, fricBw = 2200f),
         // 摩擦音
-        "s" to ConsonantTarget(105f, vowel("i"), voicing = 0f, frication = 0.90f, fricCenter = 6200f, fricBw = 2500f),
+        "s" to ConsonantTarget(105f, vowel("i"), voicing = 0f, frication = 0.90f, fricCenter = 4400f, fricBw = 2400f),
         "f" to ConsonantTarget(75f, vowel("u"), voicing = 0f, frication = 0.55f, fricCenter = 2600f, fricBw = 2400f),
         "h" to ConsonantTarget(65f, vowel("a"), voicing = 0.10f, aspiration = 0.75f, frication = 0.28f, fricCenter = 1800f, fricBw = 2400f),
         // 鼻音
@@ -498,26 +498,59 @@ object Dsp {
         for (g in gain) if (g > peak) peak = g
         if (peak <= 0.05f) return fric
 
+        // 可聴帯域（500-4000Hz）で揃える。スマホのスピーカーは 4kHz 以上が
+        // ほとんど出ないので、全帯域で揃えると摩擦音だけ聞こえなくなる。
+        val fricBand = bandRms(fric, 500.0, 4000.0)
         var num = 0.0
         var den = 0
-        for (i in fric.indices) {
-            if (gain[i] > 0.5f * peak) { num += fric[i].toDouble() * fric[i]; den++ }
+        for (i in fricBand.indices) {
+            if (gain[i] > 0.5f * peak) { num += fricBand[i].toDouble() * fricBand[i]; den++ }
         }
         if (den == 0) return fric
         val cur = Math.sqrt(num / den)
         if (cur <= 1e-9) return fric
 
-        var vnum = 0.0
-        for (v in voiced) vnum += v.toDouble() * v
-        val voicedRms = Math.sqrt(vnum / voiced.size.coerceAtLeast(1))
+        val voicedRms = bandRms(voiced, 500.0, 4000.0)
         if (voicedRms <= 1e-9) return fric
 
-        val k = minOf(3.0, FRIC_RATIO * voicedRms / cur).toFloat()
+        val k = minOf(3.5, FRIC_RATIO * voicedRms / cur).toFloat()
         return FloatArray(fric.size) { fric[it] * k }
     }
 
+    /** [lo, hi) Hz 帯だけ残した信号の RMS。 */
+    private fun bandRms(x: FloatArray, lo: Double, hi: Double): Double {
+        if (x.size < 32) return 0.0
+        val n = nextPow2(x.size)
+        val padded = FloatArray(n)
+        System.arraycopy(x, 0, padded, 0, x.size)
+        val fullRe = FloatArray(n)
+        val fullIm = FloatArray(n)
+        // fft() は rfft の前半だけを返すので、いったん IQ 形式にコピーする
+        val half = n / 2 + 1
+        val specRe = FloatArray(half)
+        val specIm = FloatArray(half)
+        fft(padded, specRe, specIm)
+        for (k in 0 until half) { fullRe[k] = specRe[k]; fullIm[k] = specIm[k] }
+        for (k in 0 until half) {
+            val f = k.toDouble() * SR_FOR_BAND / n
+            if (f < lo || f >= hi) { fullRe[k] = 0f; fullIm[k] = 0f }
+        }
+        // エルミート対称を復元して IFFT
+        for (k in 1 until n / 2) {
+            fullRe[n - k] = fullRe[k]
+            fullIm[n - k] = -fullIm[k]
+        }
+        ifft(fullRe, fullIm)
+        var sum = 0.0
+        for (i in 0 until n) sum += fullRe[i].toDouble() * fullRe[i]
+        return Math.sqrt(sum / n)
+    }
+
+    /** bandRms 用のサンプルレート（合成時は常に p.sr だが 22050 固定で十分）。 */
+    private const val SR_FOR_BAND = 22050.0
+
     /** 摩擦音の音量を母音に対してどこまで許すか（これ以上は「ち」寄りに聞こえる）。 */
-    private const val FRIC_RATIO = 0.75
+    private const val FRIC_RATIO = 0.85
 
     /** フレーム列の移動平均（エンベロープの段差＝クリック防止）。 */
     private fun smoothFrames(x: FloatArray, n: Int): FloatArray {

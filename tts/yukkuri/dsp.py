@@ -84,14 +84,17 @@ CONSONANTS: dict[str, tuple[float, FormantTarget]] = {
             fric_center=1300, fric_bw=1100, nasal=0.22),
     # 破擦音
     "c": _C(62, formants=VOWEL_FORMANTS["i"], voicing=0.0, closure=0.62, frication=0.70,
-            fric_center=4200, fric_bw=1700),
+            fric_center=3900, fric_bw=1800),
     "j": _C(60, formants=VOWEL_FORMANTS["i"], voicing=0.30, closure=0.45, frication=0.55,
             fric_center=3000, fric_bw=1700),
     "z": _C(65, formants=VOWEL_FORMANTS["u"], voicing=0.35, frication=0.60,
             fric_center=4200, fric_bw=2200),
     # 摩擦音
+    # /s/ の摩擦は日本語では 4〜7kHz だが、スマホのスピーカーは 4kHz 以上が
+    # ほとんど出ない。6.2kHz 中心だと可聴域に 0.6% しか残らず「無音」になるため、
+    # 可聴域の下端に寄せて 4.4kHz 中心にしている（子音が聞こえることを優先）。
     "s": _C(105, formants=VOWEL_FORMANTS["i"], voicing=0.0, frication=0.90,
-            fric_center=6200, fric_bw=2500),
+            fric_center=4400, fric_bw=2400),
     "f": _C(75, formants=VOWEL_FORMANTS["u"], voicing=0.0, frication=0.55,
             fric_center=2600, fric_bw=2400),
     "h": _C(65, formants=VOWEL_FORMANTS["a"], voicing=0.10, aspiration=0.75,
@@ -218,7 +221,7 @@ class Params:
 
 
 # 摩擦音の音量を母音に対してどこまで許すか（これ以上は「ち」寄りに聞こえる）
-target_fric_ratio = 0.75
+target_fric_ratio = 0.85
 
 
 def synthesize(p: Params, seed: int = 0) -> np.ndarray:
@@ -279,10 +282,12 @@ def synthesize(p: Params, seed: int = 0) -> np.ndarray:
     fric_peak = float(np.max(fric_gain))
     if fric_peak > 0.05:
         active = fric_gain > 0.5 * fric_peak
-        cur = float(np.sqrt((out_fric[active] ** 2).mean())) + 1e-9
-        voiced_rms = float(np.sqrt((out_voiced ** 2).mean())) + 1e-9
+        # 可聴帯域（500-4000Hz）で揃える。スマホのスピーカーは 4kHz 以上が
+        # ほとんど出ないので、全帯域で揃えると摩擦音だけ聞こえなくなる。
+        cur = _band_rms(out_fric, active, sr, 500.0, 4000.0) + 1e-9
+        voiced_rms = _band_rms(out_voiced, None, sr, 500.0, 4000.0) + 1e-9
         if cur > 0:
-            out_fric = out_fric * min(3.0, target_fric_ratio * voiced_rms / cur)
+            out_fric = out_fric * min(3.5, target_fric_ratio * voiced_rms / cur)
 
     # ---- 息成分（breathiness）
     # ノイズを足すと周期性が壊れて「かすれ声」になるので、
@@ -439,6 +444,22 @@ def _apply_noise_filter(noise: np.ndarray, gain: np.ndarray, center: np.ndarray,
         norm[start:start + win] += window ** 2
     out = out / np.maximum(norm, 1e-6)
     return out[win:win + n]
+
+
+def _band_rms(x: np.ndarray, mask: np.ndarray | None, sr: int, lo: float, hi: float) -> float:
+    """x の [lo, hi) Hz 帯の RMS（mask を渡すとその範囲だけ）。"""
+    if len(x) < 32:
+        return 0.0
+    n = len(x)
+    X = np.fft.rfft(x)
+    fr = np.fft.rfftfreq(n, 1.0 / sr)
+    X[(fr < lo) | (fr >= hi)] = 0
+    y = np.fft.irfft(X, n=n)
+    if mask is not None:
+        y = y[mask]
+        if len(y) == 0:
+            return 0.0
+    return float(np.sqrt((y ** 2).mean()))
 
 
 def _smooth_frames(x: np.ndarray, n: int) -> np.ndarray:
