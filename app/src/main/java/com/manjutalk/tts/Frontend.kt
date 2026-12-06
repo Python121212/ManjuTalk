@@ -71,6 +71,18 @@ object Frontend {
 
     const val MORA_SEC = 0.126f
 
+    /** 1 フレーム = 5ms。 */
+    private const val FRAME_SEC = 0.005
+    private const val ROUND_EPS = 1e-6
+
+    /**
+     * 秒 → フレーム数。
+     * 「ちょうど .5」になる値は言語・演算順序で ±1ulp 変わり、
+     * 銀行家丸めだと 1 フレームずれるため、+0.5 して floor（ε 付き）に統一する。
+     */
+    private fun framesOf(seconds: Double): Int =
+        maxOf(1, Math.floor(seconds / FRAME_SEC + 0.5 + ROUND_EPS).toInt())
+
     private fun formantScaleForVowel(v: String, base: Float): Float {
         val tweak = when (v) {
             "i" -> 1.03f
@@ -178,7 +190,6 @@ object Frontend {
 
     private fun planFrames(moras: List<Mora>, utt: Utterance, vp: VoiceProfile): List<Plan> {
         val plans = mutableListOf<Plan>()
-        val frameSec = 0.005   // ms→s（Double で計算し Python と丸めを一致させる）
 
         for (ph in phrases(moras)) {
             val durs = ArrayList<Double>(ph.end - ph.start)
@@ -212,21 +223,21 @@ object Frontend {
                 val pw = st.power
 
                 if (m.isPause) {
-                    val n = maxOf(1, Math.rint(m.pauseSec.toDouble() / frameSec).toInt())
+                    val n = maxOf(1, framesOf(m.pauseSec.toDouble()))
                     plans.add(Plan(0, n, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, tiltV, fsc,
                         Dsp.VOWEL_FORMANTS.getValue("a")))
                     continue
                 }
 
                 if (m.special == "sokuon") {
-                    val n = maxOf(1, Math.rint(dur / frameSec).toInt())
+                    val n = maxOf(1, framesOf(dur))
                     plans.add(Plan(0, n, f0v * 0.98f, 0.05f * pw, 0.05f, 0f, 0f, 0f, 0f, 0f,
                         tiltV, fsc, Dsp.HATSUON_FORMANTS))
                     continue
                 }
 
                 if (m.special == "hatsuon") {
-                    val n = maxOf(1, Math.rint(dur / frameSec).toInt())
+                    val n = maxOf(1, framesOf(dur))
                     plans.add(Plan(0, n, f0v, 0.75f * pw, 0.70f, 0.05f, 0f, 0f, 0f, 0.65f,
                         tiltV + 0.15f, fsc, Dsp.HATSUON_FORMANTS))
                     continue
@@ -237,11 +248,10 @@ object Frontend {
                 val vowelF = Dsp.VOWEL_FORMANTS.getValue(vow)
                 var vdur = dur
 
-                val planStart = plans.size
                 val tgt = Dsp.CONSONANTS[cons]
                 if (cons.isNotEmpty() && tgt != null) {
                     val cdur = minOf(tgt.durMs.toDouble() / 1000.0, dur * 0.65)
-                    val n = maxOf(1, Math.rint(cdur / frameSec).toInt())
+                    val n = maxOf(1, framesOf(cdur))
                     val cf = blendFormants(tgt.formants, vowelF, 0.35f)
                     for (k in 0 until n) {
                         val frac = k.toFloat() / maxOf(1, n - 1)
@@ -257,12 +267,7 @@ object Frontend {
                     vdur = maxOf(0.02, dur - cdur)
                 }
 
-                val nv = maxOf(1, Math.rint(vdur / frameSec).toInt())
-                if (System.getenv("TTS_DEBUG") != null) {
-                    var fsum = 0
-                    for (pi in planStart until plans.size) fsum += plans[pi].frames
-                    println("::notice::FRAMES mora=${m.text} dur=${"%.7f".format(dur)} emit=$fsum cons=$cons")
-                }
+                val nv = maxOf(1, framesOf(vdur))
                 val breath = blendStyle(m.emotion, m.strength).breath
                 for (k in 0 until nv) {
                     val frac = k.toFloat() / maxOf(1, nv - 1)
@@ -275,7 +280,6 @@ object Frontend {
         }
         var idx = 0
         for (p in plans) { p.start = idx; idx += p.frames }
-        if (System.getenv("TTS_DEBUG") != null) println("::notice::PLANS total=$idx count=${plans.size}")
         return plans
     }
 

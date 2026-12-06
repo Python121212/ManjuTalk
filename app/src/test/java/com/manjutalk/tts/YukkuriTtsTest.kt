@@ -233,19 +233,14 @@ class YukkuriTtsTest {
             text = "ゆっくりしていってね！", voice = "marisa",
             speed = 0.8f, pitch = -2f, sr = 22050,
         )
-        run {
-            val uttM = TextParser.parse("ゆっくりしていってね！", "marisa", 0.8f, -2f, 0f, "normal", 0f)
-            val durs = uttM.moras.map { it.text to it.length }
-            report("marisa moras=" + durs.joinToString(",") { "${it.first}:${it.second}" })
-        }
-        report("marisa frames=%d (python 313)".format(pm.frameCount))
-        assertEquals("フレーム数（まりさ）: kotlin=${pm.frameCount} python=313", 313, pm.frameCount)
+        report("marisa frames=%d (python 316)".format(pm.frameCount))
+        assertEquals("フレーム数（まりさ）: kotlin=${pm.frameCount} python=316", 316, pm.frameCount)
         var sm = 0.0
         var cm = 0
         for (v in pm.f0) if (v > 0f) { sm += v; cm++ }
         val meanM = sm / cm
-        report("marisa frames=%d f0mean=%.2f (python 313 / 130.08)".format(pm.frameCount, meanM))
-        assertTrue("まりさの F0 平均: kotlin=$meanM python=130.08", abs(meanM - 130.08) < 12.0)
+        report("marisa frames=%d f0mean=%.2f (python 316 / 130.17)".format(pm.frameCount, meanM))
+        assertTrue("まりさの F0 平均: kotlin=$meanM python=130.17", abs(meanM - 130.17) < 12.0)
     }
 
     @Test

@@ -31,9 +31,9 @@
     "voice": "marisa",
     "speed": 0.8,
     "pitch": -2.0,
-    "frames": 313,
-    "duration_s": 1.565,
-    "f0_mean": 130.08,
+    "frames": 316,
+    "duration_s": 1.58,
+    "f0_mean": 130.17,
     "f0_min": 123.29,
     "f0_max": 159.67,
     "mora_count": 10

@@ -80,6 +80,17 @@ def _blend_style(name: str, strength: float) -> dict[str, float]:
 # フレーム生成
 # --------------------------------------------------------------------------
 MORA_SEC = 0.126          # 1モーラ長（速度 1.0）
+FRAME_SEC = 0.005         # 1 フレーム = 5ms
+
+# フレーム数の丸め。
+# 0.1575 / 0.005 のように「ちょうど .5」になる値は、言語や演算順序によって
+# 31.499999999999996 と 31.500000000000004 に分かれる。round() の銀行家丸めは
+# この差で 1 フレーム狂うため、「+0.5 して floor（ε 付き）」に統一する。
+_ROUND_EPS = 1e-6
+
+
+def frames_of(seconds: float) -> int:
+    return max(1, int(math.floor(seconds / FRAME_SEC + 0.5 + _ROUND_EPS)))
 VOWEL_STEADY_RATIO = 0.62
 
 
@@ -282,7 +293,7 @@ def _plan_frames(moras: list[Mora], utt: Utterance, vp: VoiceProfile,
             pw = st["power"]
 
             if m.is_pause:
-                n = max(1, int(round(m.pause_sec / (dsp.FRAME_MS / 1000))))
+                n = frames_of(m.pause_sec)
                 plans.append(dict(start=0, frames=n, f0=0.0, power=0.0, voicing=0.0,
                                   aspiration=0.0, frication=0.0, fric_center=0.0,
                                   fric_bw=0.0, nasal=0.0, tilt=tilt_v, fscale=fsc,
@@ -290,7 +301,7 @@ def _plan_frames(moras: list[Mora], utt: Utterance, vp: VoiceProfile,
                 continue
 
             if m.special == "sokuon":
-                n = max(1, int(round(dur / (dsp.FRAME_MS / 1000))))
+                n = frames_of(dur)
                 # 促音：閉鎖（無音に近い）だが声帯は止めない
                 plans.append(dict(start=0, frames=n, f0=f0v * 0.98, power=0.05 * pw,
                                   voicing=0.05, aspiration=0.0, frication=0.0,
@@ -300,7 +311,7 @@ def _plan_frames(moras: list[Mora], utt: Utterance, vp: VoiceProfile,
                 continue
 
             if m.special == "hatsuon":
-                n = max(1, int(round(dur / (dsp.FRAME_MS / 1000))))
+                n = frames_of(dur)
                 tgt = dsp.HATSUON["default"]
                 plans.append(dict(start=0, frames=n, f0=f0v, power=0.75 * pw,
                                   voicing=tgt.voicing, aspiration=0.05,
@@ -316,7 +327,7 @@ def _plan_frames(moras: list[Mora], utt: Utterance, vp: VoiceProfile,
             if cons and cons in dsp.CONSONANTS:
                 cdur, tgt = dsp.CONSONANTS[cons]
                 cdur = min(cdur / 1000.0, dur * 0.65)
-                n = max(1, int(round(cdur / (dsp.FRAME_MS / 1000))))
+                n = frames_of(cdur)
 
                 # 子音のフォルマントは後続母音へ寄せる（調音結合）
                 cf = _blend_formants(tgt.formants, vowel_f, 0.35)
@@ -343,7 +354,7 @@ def _plan_frames(moras: list[Mora], utt: Utterance, vp: VoiceProfile,
             else:
                 vdur = dur
 
-            nv = max(1, int(round(vdur / (dsp.FRAME_MS / 1000))))
+            nv = frames_of(vdur)
             for k in range(nv):
                 frac = k / max(1, nv - 1)
                 # 母音の立ち上がり・減衰（AquesTalk はここが明瞭さの鍵）
