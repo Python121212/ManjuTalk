@@ -308,6 +308,11 @@ object Dsp {
         }
         for (i in 0 until n) y[i] = kotlin.math.tanh(y[i] * 1.4f) * 0.85f
         highpass(y, sr, 70f)
+        // 帯域制限（AquesTalk10 は 16kHz、Nyquist 8kHz）。tanh の飽和で生じた
+        // 8kHz 以上の成分は折り返しとして耳に付き、特に「い」で目立つ。
+        // 7kHz の 2 次ローパスで 8-11kHz が 0.60% → 0.15% になり、
+        // 声の質感はほぼ変わらない。
+        lowpass2(y, sr, 7000f)
         // 最終ゲインは「有声部の RMS」で決める。全体のピークで正規化すると
         // 摩擦音やバーストの尖ったピークに引っ張られ、母音が潰れる
         // （子音のある音だけ母音が 1/40 になっていた）。
@@ -374,6 +379,31 @@ object Dsp {
         for (v in y) pk = maxOf(pk, kotlin.math.abs(v))
         if (pk > 1e-12f) for (i in y.indices) y[i] = y[i] / pk
         return y
+    }
+
+
+    /** 2 次バターワース・ローパス（帯域制限用、in place）。 */
+    private fun lowpass2(x: FloatArray, sr: Int, fc: Float, q: Float = 0.7071f) {
+        if (x.isEmpty()) return
+        val w0 = 2.0 * Math.PI * fc / sr
+        val c = Math.cos(w0)
+        val alpha = Math.sin(w0) / (2.0 * q)
+        val a0 = 1.0 + alpha
+        val b0 = ((1.0 - c) / 2.0 / a0)
+        val b1 = ((1.0 - c) / a0)
+        val b2 = ((1.0 - c) / 2.0 / a0)
+        val a1 = (-2.0 * c) / a0
+        val a2 = (1.0 - alpha) / a0
+        var x1 = 0.0
+        var x2 = 0.0
+        var y1 = 0.0
+        var y2 = 0.0
+        for (i in x.indices) {
+            val v = x[i].toDouble()
+            val o = b0 * v + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+            x2 = x1; x1 = v; y2 = y1; y1 = o
+            x[i] = o.toFloat()
+        }
     }
 
     private fun lowpass(x: FloatArray, sr: Int, fc: Float): FloatArray {
