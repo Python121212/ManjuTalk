@@ -24,8 +24,8 @@ jobs:
           java-version: "17"
           cache: gradle
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      # Android SDK は ubuntu-latest ランナーにプリインストール済み（ANDROID_HOME 設定済み）
+      # setup-android は sdkmanager 失敗の原因になるため使用しない
 
       - name: Decode keystore (release signing)
         env:
