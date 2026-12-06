@@ -500,26 +500,26 @@ object Dsp {
 
         // 可聴帯域（500-4000Hz）で揃える。スマホのスピーカーは 4kHz 以上が
         // ほとんど出ないので、全帯域で揃えると摩擦音だけ聞こえなくなる。
-        val fricBand = bandRms(fric, 500.0, 4000.0)
+        val fricBand = bandPass(fric, 500.0, 4000.0)
         var num = 0.0
         var den = 0
-        for (i in fricBand.indices) {
+        for (i in 0 until minOf(fricBand.size, gain.size)) {
             if (gain[i] > 0.5f * peak) { num += fricBand[i].toDouble() * fricBand[i]; den++ }
         }
         if (den == 0) return fric
         val cur = Math.sqrt(num / den)
         if (cur <= 1e-9) return fric
 
-        val voicedRms = bandRms(voiced, 500.0, 4000.0)
+        val voicedRms = rmsOf(bandPass(voiced, 500.0, 4000.0))
         if (voicedRms <= 1e-9) return fric
 
         val k = minOf(3.5, FRIC_RATIO * voicedRms / cur).toFloat()
         return FloatArray(fric.size) { fric[it] * k }
     }
 
-    /** [lo, hi) Hz 帯だけ残した信号の RMS。 */
-    private fun bandRms(x: FloatArray, lo: Double, hi: Double): Double {
-        if (x.size < 32) return 0.0
+    /** [lo, hi) Hz 帯だけ残した信号。 */
+    private fun bandPass(x: FloatArray, lo: Double, hi: Double): FloatArray {
+        if (x.size < 32) return FloatArray(0)
         val n = nextPow2(x.size)
         val padded = FloatArray(n)
         System.arraycopy(x, 0, padded, 0, x.size)
@@ -541,9 +541,14 @@ object Dsp {
             fullIm[n - k] = -fullIm[k]
         }
         ifft(fullRe, fullIm)
+        return FloatArray(x.size) { fullRe[it] }
+    }
+
+    private fun rmsOf(x: FloatArray): Double {
+        if (x.isEmpty()) return 0.0
         var sum = 0.0
-        for (i in 0 until n) sum += fullRe[i].toDouble() * fullRe[i]
-        return Math.sqrt(sum / n)
+        for (v in x) sum += v.toDouble() * v
+        return Math.sqrt(sum / x.size)
     }
 
     /** bandRms 用のサンプルレート（合成時は常に p.sr だが 22050 固定で十分）。 */
