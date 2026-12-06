@@ -49,7 +49,7 @@ object Dsp {
 
     val VOWEL_FORMANTS: Map<String, List<Formant>> = mapOf(
         "a" to listOf(Formant(800f, 110f, 1.00f), Formant(1200f, 130f, 0.72f), Formant(2500f, 180f, 0.42f), Formant(3400f, 200f, 0.18f)),
-        "i" to listOf(Formant(300f, 80f, 1.00f), Formant(2200f, 140f, 0.50f), Formant(2950f, 180f, 0.34f), Formant(3800f, 220f, 0.16f)),
+        "i" to listOf(Formant(390f, 90f, 1.00f), Formant(1950f, 150f, 0.58f), Formant(2800f, 180f, 0.36f), Formant(3700f, 220f, 0.16f)),
         "u" to listOf(Formant(360f, 90f, 1.00f), Formant(1350f, 130f, 0.52f), Formant(2300f, 170f, 0.30f), Formant(3400f, 200f, 0.14f)),
         "e" to listOf(Formant(480f, 95f, 1.00f), Formant(1850f, 130f, 0.60f), Formant(2550f, 170f, 0.38f), Formant(3500f, 200f, 0.16f)),
         "o" to listOf(Formant(520f, 100f, 1.00f), Formant(900f, 120f, 0.70f), Formant(2400f, 170f, 0.36f), Formant(3300f, 200f, 0.16f)),
@@ -242,6 +242,16 @@ object Dsp {
 
         val y = FloatArray(n)
         for (i in 0 until n) y[i] = voiced[i] + fric[i]
+
+        // 文頭のクリック防止：最初の 6ms フェードイン、末尾 8ms フェードアウト
+        val fadeIn = (sr * 0.006).toInt()
+        if (fadeIn in 1 until n) {
+            for (i in 0 until fadeIn) y[i] = y[i] * (i.toFloat() / fadeIn)
+        }
+        val fadeOut = (sr * 0.008).toInt()
+        if (fadeOut in 1 until n) {
+            for (i in 0 until fadeOut) y[n - 1 - i] = y[n - 1 - i] * (i.toFloat() / fadeOut)
+        }
         for (i in 0 until n) y[i] = kotlin.math.tanh(y[i] * 1.4f) * 0.85f
         highpass(y, sr, 70f)
         var peak = 0f
