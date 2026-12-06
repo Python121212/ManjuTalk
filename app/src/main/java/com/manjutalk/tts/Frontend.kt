@@ -123,12 +123,17 @@ object Frontend {
         }
     }
 
-    private fun moraDur(m: Mora, speed: Float, styleRate: Float): Float {
-        val base = MORA_SEC * speed * styleRate
+    /**
+     * 1 モーラの長さ（秒）。
+     * Python 実装は float64 で計算し round() するため、
+     * Kotlin 側も Double で計算しないと丸め境界で 1 フレームずれる。
+     */
+    private fun moraDur(m: Mora, speed: Float, styleRate: Float): Double {
+        val base = MORA_SEC.toDouble() * speed.toDouble() * styleRate.toDouble()
         return when (m.special) {
-            "sokuon" -> base * 0.72f
-            "hatsuon" -> base * 0.85f
-            else -> base * m.length
+            "sokuon" -> base * 0.72
+            "hatsuon" -> base * 0.85
+            else -> base * m.length.toDouble()
         }
     }
 
@@ -173,25 +178,25 @@ object Frontend {
 
     private fun planFrames(moras: List<Mora>, utt: Utterance, vp: VoiceProfile): List<Plan> {
         val plans = mutableListOf<Plan>()
-        val frameSec = Dsp.FRAME_MS / 1000f
+        val frameSec = 0.005   // ms→s（Double で計算し Python と丸めを一致させる）
 
         for (ph in phrases(moras)) {
-            val durs = ArrayList<Float>(ph.end - ph.start)
+            val durs = ArrayList<Double>(ph.end - ph.start)
             for (i in ph.start until ph.end) {
                 val m = moras[i]
                 val st = blendStyle(m.emotion, if (m.strength > 0f) m.strength else 0f)
                 durs.add(moraDur(m, utt.speed, st.rate))
             }
-            var total = 0f
+            var total = 0.0
             for (d in durs) total += d
-            if (total <= 0f) total = 1f
+            if (total <= 0.0) total = 1.0
 
-            var pos = 0f
+            var pos = 0.0
             for ((k, i) in (ph.start until ph.end).withIndex()) {
                 val m = moras[i]
                 val st = blendStyle(m.emotion, if (m.strength > 0f) m.strength else 0f)
                 val dur = durs[k]
-                val rel = (pos + dur / 2f) / total
+                val rel = ((pos + dur / 2.0) / total).toFloat()
                 pos += dur
 
                 val baseF0 = vp.f0Base * utt.f0Scale * st.f0
@@ -207,21 +212,21 @@ object Frontend {
                 val pw = st.power
 
                 if (m.isPause) {
-                    val n = maxOf(1, Math.rint((m.pauseSec / frameSec).toDouble()).toInt())
+                    val n = maxOf(1, Math.rint(m.pauseSec.toDouble() / frameSec).toInt())
                     plans.add(Plan(0, n, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, tiltV, fsc,
                         Dsp.VOWEL_FORMANTS.getValue("a")))
                     continue
                 }
 
                 if (m.special == "sokuon") {
-                    val n = maxOf(1, Math.rint((dur / frameSec).toDouble()).toInt())
+                    val n = maxOf(1, Math.rint(dur / frameSec).toInt())
                     plans.add(Plan(0, n, f0v * 0.98f, 0.05f * pw, 0.05f, 0f, 0f, 0f, 0f, 0f,
                         tiltV, fsc, Dsp.HATSUON_FORMANTS))
                     continue
                 }
 
                 if (m.special == "hatsuon") {
-                    val n = maxOf(1, Math.rint((dur / frameSec).toDouble()).toInt())
+                    val n = maxOf(1, Math.rint(dur / frameSec).toInt())
                     plans.add(Plan(0, n, f0v, 0.75f * pw, 0.70f, 0.05f, 0f, 0f, 0f, 0.65f,
                         tiltV + 0.15f, fsc, Dsp.HATSUON_FORMANTS))
                     continue
@@ -234,8 +239,8 @@ object Frontend {
 
                 val tgt = Dsp.CONSONANTS[cons]
                 if (cons.isNotEmpty() && tgt != null) {
-                    val cdur = minOf(tgt.durMs / 1000f, dur * 0.65f)
-                    val n = maxOf(1, Math.rint((cdur / frameSec).toDouble()).toInt())
+                    val cdur = minOf(tgt.durMs.toDouble() / 1000.0, dur * 0.65)
+                    val n = maxOf(1, Math.rint(cdur / frameSec).toInt())
                     val cf = blendFormants(tgt.formants, vowelF, 0.35f)
                     for (k in 0 until n) {
                         val frac = k.toFloat() / maxOf(1, n - 1)
@@ -248,10 +253,10 @@ object Frontend {
                         plans.add(Plan(0, 1, f0v, maxOf(0.12f * pw, p), vo, asp, fr,
                             tgt.fricCenter, maxOf(400f, tgt.fricBw), tgt.nasal, tiltV, fsc, cf))
                     }
-                    vdur = maxOf(0.02f, dur - cdur)
+                    vdur = maxOf(0.02, dur - cdur)
                 }
 
-                val nv = maxOf(1, Math.rint((vdur / frameSec).toDouble()).toInt())
+                val nv = maxOf(1, Math.rint(vdur / frameSec).toInt())
                 val breath = blendStyle(m.emotion, m.strength).breath
                 for (k in 0 until nv) {
                     val frac = k.toFloat() / maxOf(1, nv - 1)
