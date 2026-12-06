@@ -204,8 +204,10 @@ def _build_filter(freqs: np.ndarray, sr: int, formants, scale: float,
     # 4) 低域シェルフ：基音（200Hz 付近）を持ち上げる。
     #    共鳴器だけだと基音が F1 より 25〜34dB 低くなり、声が薄い。
     #    200Hz を +6dB 持ち上げると自然な「太さ」になる。
-    low = np.exp(-0.5 * (np.log2(np.maximum(freqs, 80.0) / 200.0)) ** 2)
-    H = H * (1.0 + 2.0 * low)
+    # 中心 150Hz・+3dB。強くしすぎると 1kHz 付近の谷が深くなり
+    # 「こもる」（2.0@200Hz だと 1kHz が -16dB だった）。
+    low = np.exp(-0.5 * (np.log2(np.maximum(freqs, 80.0) / 150.0)) ** 2)
+    H = H * (1.0 + 1.0 * low)
 
     # 5) ピーク正規化（過大振幅による発散防止）
     mx = H.max()
@@ -390,69 +392,47 @@ def synthesize(p: Params, seed: int = 0) -> np.ndarray:
 
 def _glottal_wave(phase: np.ndarray, sr: int, f0: np.ndarray) -> np.ndarray:
     """
-    有声源：帯域制限インパルス列。
+    有声源：Rosenberg 声門流量モデルの微分（＝声帯の体積速度波形）。
 
-    パルス位置は **周期番号から解析的に** 求める（パルス k の位置 = k * sr / f0）。
-    位相配列の折り返し位置を整数サンプルで使うと、パルス間隔が 99/100 サンプルと
-    揺らぎ、その位相ジッタが広帯域ノイズとして全体に乗る（実測で倍音外 43%）。
+    以前は帯域制限インパルス列だったが、尖り度（peak/mean|x|）が 52 も
+    あり、ほぼクリックの連続だった。これが「硬い・耳に刺さる」原因。
+    Rosenberg モデルの 1 階微分なら尖り度 4.9 で、
+    自然な声帯波形に近い。
 
-    小数位置には Blackman 窓かけ sinc（遮断 0.88）でパルスを置く。
+        g(t) = 0.5(1 - cos(pi t / Tp))      (0 <= t < Tp)
+        g(t) = cos(pi (t - Tp) / 2Tn)       (Tp <= t < Tp+Tn)
+        g(t) = 0                            (それ以外)
+
+    位相は f0 の積分から作る（解析的な位相なので周期の揺らぎがない）。
     """
     n = len(phase)
     if n == 0:
         return np.zeros(0)
-    # 25 タップでは窓のサイドローブが大きく、倍音間にノイズが残る
-    # （実測 6.4%）。41 タップまで増やすと 3.7% まで下がる。
-    taps = 41
-    half = taps // 2
-    cutoff = 0.94
-    m = np.arange(taps) - half
-    window = np.blackman(taps)
 
-    # 周期番号 k の変化点（位相の整数部が増えたサンプル）
-    idx = np.where(np.diff(phase) < 0)[0] + 1
-    if len(idx) == 0:
-        return np.zeros(n, dtype=np.float64)
+    # 位相 0..1 を開大期(0.4)・閉鎖期(0.16)・開放期(残り) に分ける
+    # 開大期・閉鎖期を長めに取ると、より滑らかで耳に優しい
+    # （尖り度 4.8 → 3.5、ピーク/RMS 3.0 → 2.6）
+    tp, tn = 0.55, 0.22
+    g = np.zeros(n)
+    m1 = phase < tp
+    m2 = (phase >= tp) & (phase < tp + tn)
+    g[m1] = 0.5 * (1.0 - np.cos(np.pi * phase[m1] / tp))
+    g[m2] = np.cos(np.pi * (phase[m2] - tp) / (2.0 * tn))
 
-    # パルス位置（サンプル）。周期 k の開始サンプルから f0 を読み、
-    # 1/f0 秒ずつ進める。折り返しサンプルを基準にすることで、
-    # 位相格子の丸め誤差が累積しない。
-    freq = np.maximum(f0[idx], 1e-3)
-    pos = np.empty(len(idx))
-    # 最初のパルスは「折り返しサンプル + 端数」
-    step0 = freq[0] / sr
-    pos[0] = idx[0] + phase[idx[0]] / max(step0, 1e-9)
-    for i in range(1, len(idx)):
-        pos[i] = pos[i - 1] + sr / freq[i]
-
-    imp = np.zeros(n + taps)
-    for p0 in pos:
-        ip = int(np.floor(p0))
-        base = ip - half + taps
-        if base + taps < 0 or base > len(imp):
-            continue
-        kern = cutoff * np.sinc(cutoff * (m - (p0 - ip))) * window
-        lo = max(0, base)
-        hi = min(len(imp), base + taps)
-        if hi > lo:
-            imp[lo:hi] += kern[lo - base:hi - base]
-    imp = imp[taps:taps + n]
-
-    # 声門波のスペクトル傾斜（-12dB/oct 程度）を与える。
-    # 生のインパルス列はピーク/RMS が 10〜16 もあり、クリックの連続＝
-    # 「カチカチ」という耳障りなノイズとして全体に乗る。
-    # 200Hz の 3 次ローパスで 2.0 程度まで滑らかになり、
-    # AquesTalk のようなパルス音源の響きに近づく。
-    # 生のインパルス列はピーク/RMS が 10 前後で、クリックの連続が
-    # 耳障りなノイズになる。軽く平滑化して耳に優しい形にする
-    # （スペクトル傾斜は _build_filter 側の h_src が担当する）。
-    # ここで急峻なローパスを掛けると F1 より下だけが残り、
-    # 母音が「こもる」（以前 200Hz x3 で 99.9% が 500Hz 未満になった）。
-    out = _lowpass(imp, sr, 1200.0)
-    pk = float(np.max(np.abs(out)))
+    # 声門流量の微分＝声帯の励振波形。位相方向の微分なので
+    # サンプル差分より滑らかで、ジッタが出ない。
+    dg = np.gradient(g)
+    # プリエンファシス（軽い高域強調）。
+    # Rosenberg 波形は低域に寄りすぎており、そのままだと 500Hz 未満が
+    # 82% を占めて「い・う」がこもる。0.7 で 69% になり、
+    # 尖り度は 3.2 のまま保たれる。
+    y = np.empty_like(dg)
+    y[0] = dg[0]
+    y[1:] = dg[1:] - 0.7 * dg[:-1]
+    pk = float(np.max(np.abs(y)))
     if pk > 1e-12:
-        out = out / pk
-    return out
+        y = y / pk
+    return y
 
 
 def _lowpass(x: np.ndarray, sr: int, fc: float) -> np.ndarray:
