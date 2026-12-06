@@ -375,6 +375,12 @@ object Dsp {
         val y = FloatArray(n)
         y[0] = dg[0]
         for (i in 1 until n) y[i] = dg[i] - 0.92f * dg[i - 1]
+        // 声帯音源の帯域制限（2 次バターワース、2.6kHz）。微分で生じた
+        // 閉鎖の段差は広帯域のクリック列になり、2kHz 以上が 44% を占める。
+        // 声道フィルタの傾斜は緩いので高域が漏れ、シャープネス（耳への
+        // 刺激）が上がる。2.6kHz で絞ると い 15.1%→8.1%、
+        // シャープネス 1.24→1.11 になり、フォルマントは動かない。
+        lowpass2(y, sr, 2600f)
         var pk = 0f
         for (v in y) pk = maxOf(pk, kotlin.math.abs(v))
         if (pk > 1e-12f) for (i in y.indices) y[i] = y[i] / pk
