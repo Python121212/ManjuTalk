@@ -58,6 +58,14 @@ jobs:
           tail -n 120 test-output.txt
           exit $code
 
+      - name: Upload test output
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output
+          path: test-output.txt
+          if-no-files-found: ignore
+
       - name: Report test failures
         if: failure()
         run: |
