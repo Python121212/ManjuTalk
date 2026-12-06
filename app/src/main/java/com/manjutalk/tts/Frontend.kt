@@ -20,8 +20,12 @@ object Frontend {
     )
 
     val VOICES: Map<String, VoiceProfile> = mapOf(
-        "reimu" to VoiceProfile("れいむ", 222f, 1.16f, 0.35f, 5.4f, 0.16f, 0.10f),
-        "marisa" to VoiceProfile("まりさ", 152f, 1.03f, 0.55f, 4.8f, 0.12f, 0.13f),
+        // AquesTalk の「女性1 / 速度100 / 音程100」相当（F1E）。
+        // 音程を下げず tilt を上げると高域のざらつきが減り耳当たりが柔らかくなる。
+        "reimu" to VoiceProfile("れいむ", 205f, 1.16f, 0.48f, 5.4f, 0.16f, 0.10f),
+        // F2E 相当。差は「音程」ではなく「声道長（声質）」でつける。
+        // F1 を 937Hz → 785Hz へ下げ、音程は 205Hz で揃える。
+        "marisa" to VoiceProfile("まりさ", 205f, 0.90f, 0.62f, 4.8f, 0.12f, 0.13f),
         "low" to VoiceProfile("low", 112f, 0.95f, 0.65f, 4.4f, 0.10f, 0.12f),
     )
 

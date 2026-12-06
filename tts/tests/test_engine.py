@@ -73,12 +73,19 @@ def test_audio() -> None:
     check("F0 が設計値に一致", abs(got - expected) / expected < 0.08,
           f"expected={expected:.0f}Hz got={got:.0f}Hz")
 
-    # 2声の F0 が分かれているか
+    # 2 声の区別は「音程」ではなく「声質」でつく（AquesTalk の F1E/F2E と同じ設計。
+    # pit は基本素片ごとにデフォルトが異なるので、音程100 でも声質で区別できる）。
     p_r = text_to_params("あー", voice="reimu")
     p_m = text_to_params("あー", voice="marisa")
     fr = float(np.mean(p_r.f0[p_r.f0 > 0]))
     fm = float(np.mean(p_m.f0[p_m.f0 > 0]))
-    check("れいむ > まりさ（ピッチ）", fr > fm * 1.2, f"{fr:.0f}Hz vs {fm:.0f}Hz")
+    check("れいむ ≒ まりさ（音程は揃える）", abs(fr - fm) < 0.12 * fr,
+          f"{fr:.0f}Hz vs {fm:.0f}Hz")
+
+    sc_r = float(np.mean(p_r.formant_scale))
+    sc_m = float(np.mean(p_m.formant_scale))
+    check("まりさの声道は広い（声質で区別）", sc_m < sc_r * 0.85,
+          f"scale {sc_r:.2f} vs {sc_m:.2f}")
 
     # 感情で声質が変わる
     s_n = summarize(_tmp(synthesize("あああ", emotion="normal", strength=0.0)))

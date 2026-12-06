@@ -135,14 +135,20 @@ class YukkuriTtsTest {
     fun pitchMatchesDesign() {
         val w = YukkuriTts.synthesize("あーーーー", voice = "reimu")
         val f0 = estimateF0(w, 22050)
-        // 設計（reimu 222Hz × やや上昇）に対して ±20% 以内
-        assertTrue("F0 が設計値付近: $f0", f0 > 170 && f0 < 330)
+        // 設計（reimu 205Hz × やや上昇）に対して ±20% 以内
+        assertTrue("F0 が設計値付近: $f0", f0 > 160 && f0 < 300)
 
+        // 2 声の区別は音程ではなく声質でつける（AquesTalk の F1E / F2E と同じ。
+        // pit は基本素片ごとにデフォルトが異なるので音程100でも区別できる）。
         val wr = YukkuriTts.synthesize("あーーーー", voice = "reimu")
         val wm = YukkuriTts.synthesize("あーーーー", voice = "marisa")
         val fr = estimateF0(wr, 22050)
         val fm = estimateF0(wm, 22050)
-        assertTrue("れいむ > まりさ: $fr vs $fm", fr > fm * 1.15)
+        assertTrue("れいむ ≒ まりさ（音程を揃える）: $fr vs $fm",
+            kotlin.math.abs(fr - fm) < fr * 0.15)
+        val cr = centroid(wr, 22050)
+        val cm = centroid(wm, 22050)
+        assertTrue("まりさは暗い声質（声質で区別）: $cr vs $cm", cm < cr * 0.9)
     }
 
     @Test
@@ -225,8 +231,8 @@ class YukkuriTtsTest {
         var count = 0
         for (v in p.f0) if (v > 0f) { sum += v; count++ }
         val mean = sum / count
-        report("hello frames=%d f0mean=%.2f (python 373 / 207.75)".format(p.frameCount, mean))
-        assertTrue("F0 平均が Python 版と近い: $mean", abs(mean - 207.75) < 12.0)
+        report("hello frames=%d f0mean=%.2f (python 373 / 191.84)".format(p.frameCount, mean))
+        assertTrue("F0 平均が Python 版と近い: $mean", abs(mean - 191.84) < 12.0)
 
         // marisa + 遅め + 音程 -2 半音
         val pm = Frontend.textToParams(
@@ -239,8 +245,8 @@ class YukkuriTtsTest {
         var cm = 0
         for (v in pm.f0) if (v > 0f) { sm += v; cm++ }
         val meanM = sm / cm
-        report("marisa frames=%d f0mean=%.2f (python 315 / 119.79)".format(pm.frameCount, meanM))
-        assertTrue("まりさの F0 平均: kotlin=$meanM python=119.79", abs(meanM - 119.79) < 12.0)
+        report("marisa frames=%d f0mean=%.2f (python 315 / 161.56)".format(pm.frameCount, meanM))
+        assertTrue("まりさの F0 平均: kotlin=$meanM python=161.56", abs(meanM - 161.56) < 12.0)
     }
 
     @Test
