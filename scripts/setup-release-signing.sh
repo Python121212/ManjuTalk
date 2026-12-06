@@ -101,19 +101,33 @@ register KEY_PASSWORD      "$PASS"   || FAILED=1
 if [ "$FAILED" != "0" ]; then
   cat <<EOF
 
-!! Secrets の自動登録に失敗しました（このアカウントに Secrets を書く権限がない可能性）。
+====================================================================
+ Secrets の自動登録に失敗しました
+====================================================================
+ このアカウントには Secrets を書き込む権限がない可能性があります。
+ ブラウザで手動登録してください（所要 1 分）:
 
-   ブラウザで手動登録してください:
    https://github.com/$REPO/settings/secrets/actions
+   → [New repository secret] を 5 回押して、以下を 1 つずつ登録
 
-   登録する値:
-     KEYSTORE_BASE64    = $DIR/keystore.b64 の中身を丸ごと
-     KEYSTORE_TYPE      = PKCS12
-     KEY_ALIAS          = $ALIAS
-     KEYSTORE_PASSWORD  = $PASS
-     KEY_PASSWORD       = $PASS
+   ┌─ 名前 ──────────────┬─ 値 ────────────────────────────┐
+   │ KEYSTORE_TYPE        │ PKCS12                          │
+   │ KEY_ALIAS            │ $ALIAS
+   │ KEYSTORE_PASSWORD    │ $PASS
+   │ KEY_PASSWORD         │ $PASS（上と同じ）
+   │ KEYSTORE_BASE64      │ 下のファイルの中身を丸ごとコピー │
+   └──────────────────────┴─────────────────────────────────┘
 
-   登録後、Actions の「Build APK」→ Run workflow を実行してください。
+   KEYSTORE_BASE64 の値が入っているファイル:
+     $DIR/keystore.b64
+
+   コピー方法:
+     macOS    : pbcopy < "$DIR/keystore.b64"
+     Windows  : type "$DIR\\keystore.b64" | clip
+     Linux    : xclip -selection clipboard < "$DIR/keystore.b64"
+     どれも無い : エディタで開いて全選択 → コピー
+
+   5 つ登録したら Actions →「Build APK」→ Run workflow を実行してください。
 EOF
   exit 1
 fi
