@@ -1,0 +1,20 @@
+# Gradle
+.gradle/
+build/
+app/build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# Android
+*.iml
+.idea/
+local.properties
+*.apk
+*.aab
+
+# Keystore (署名用キーはコミットしない)
+*.keystore
+*.jks
+app/release.keystore
+
+# OS
+.DS_Store
