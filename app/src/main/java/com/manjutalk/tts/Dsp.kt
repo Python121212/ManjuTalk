@@ -48,7 +48,7 @@ object Dsp {
     data class Formant(val freq: Float, val bw: Float, val amp: Float)
 
     val VOWEL_FORMANTS: Map<String, List<Formant>> = mapOf(
-        "a" to listOf(Formant(800f, 110f, 1.00f), Formant(1200f, 130f, 0.72f), Formant(2500f, 180f, 0.42f), Formant(3400f, 200f, 0.18f)),
+        "a" to listOf(Formant(560f, 110f, 1.00f), Formant(1150f, 130f, 0.72f), Formant(2500f, 180f, 0.42f), Formant(3400f, 200f, 0.18f)),
         "i" to listOf(Formant(390f, 90f, 1.00f), Formant(1950f, 150f, 0.58f), Formant(2800f, 180f, 0.36f), Formant(3700f, 220f, 0.16f)),
         "u" to listOf(Formant(360f, 90f, 1.00f), Formant(1350f, 130f, 0.52f), Formant(2300f, 170f, 0.30f), Formant(3400f, 200f, 0.14f)),
         "e" to listOf(Formant(480f, 95f, 1.00f), Formant(1850f, 130f, 0.60f), Formant(2550f, 170f, 0.38f), Formant(3500f, 200f, 0.16f)),
@@ -177,13 +177,21 @@ object Dsp {
         val expo = -dbPerOct / 6.02f
         for (i in 0 until m) {
             val f = freqs[i]
-            // 声帯音源の傾斜。-12dB/oct (ref^2) だと F2 以降が 20〜30dB
-            // 落ち、「い・う」が 99% 500Hz 未満＝こもった声になる。
-            // 指数 0.7 なら F2 が -2dB 前後で残る。
+            // 声帯音源の傾斜。正味 -6dB/oct に相当する指数 1.0。
+            // 声帯 -12dB/oct ＋ 放射 +6dB/oct ＝ 正味 -6dB/oct が音声合成の
+            // 標準（World/VOICEVOX 系もこの傾斜でフォルマントを保つ）。
+            // 以前は 2.4 で 250-400Hz の占有率だけを合わせていたが、声道
+            // 応答に対して H1 +17dB / F2 -14dB / F3 -30dB も傾けており、
+            // 「い」が「あ」より暗くなる母音の崩壊を起こしていた。
             val ref = maxOf(f, 60f) / 300f
-            val hSrc = 1f / (1f + Math.pow(ref.toDouble(), 0.7).toFloat()) *
+            val hSrc = 1f / (1f + Math.pow(ref.toDouble(), 1.0).toFloat()) *
                 Math.pow(ref.toDouble(), expo.toDouble()).toFloat()
-            val rad = maxOf(2f * kotlin.math.sin((Math.PI * f / sr).toFloat() + 1e-6f), 1e-5f)
+            // 放射特性（唇での微分）。Python 実装と同じ 0.8 乗。
+            // 1.0 乗（+6dB/oct）だと高域が強すぎ、シャープネスが上がる。
+            val rad = Math.pow(
+                maxOf(2f * kotlin.math.sin((Math.PI * f / sr).toFloat() + 1e-6f), 1e-5f).toDouble(),
+                0.8,
+            ).toFloat()
             // 低域シェルフ：基音（200Hz 付近）を +6dB。
             // 共鳴器だけだと基音が F1 より 25〜34dB 低く、声が薄い。
             // 中心 150Hz・+3dB。2.0@200Hz まで持ち上げると 1kHz 付近の
