@@ -237,9 +237,7 @@ object Frontend {
                 val vowelF = Dsp.VOWEL_FORMANTS.getValue(vow)
                 var vdur = dur
 
-                if (System.getenv("TTS_DEBUG") != null) {
-                    println("::notice::FRAMES mora=${m.text} dur=$dur frames=${Math.rint(dur / frameSec)} cons=$cons")
-                }
+                val planStart = plans.size
                 val tgt = Dsp.CONSONANTS[cons]
                 if (cons.isNotEmpty() && tgt != null) {
                     val cdur = minOf(tgt.durMs.toDouble() / 1000.0, dur * 0.65)
@@ -260,6 +258,11 @@ object Frontend {
                 }
 
                 val nv = maxOf(1, Math.rint(vdur / frameSec).toInt())
+                if (System.getenv("TTS_DEBUG") != null) {
+                    var fsum = 0
+                    for (pi in planStart until plans.size) fsum += plans[pi].frames
+                    println("::notice::FRAMES mora=${m.text} dur=${"%.7f".format(dur)} emit=$fsum cons=$cons")
+                }
                 val breath = blendStyle(m.emotion, m.strength).breath
                 for (k in 0 until nv) {
                     val frac = k.toFloat() / maxOf(1, nv - 1)
@@ -272,6 +275,7 @@ object Frontend {
         }
         var idx = 0
         for (p in plans) { p.start = idx; idx += p.frames }
+        if (System.getenv("TTS_DEBUG") != null) println("::notice::PLANS total=$idx count=${plans.size}")
         return plans
     }
 
