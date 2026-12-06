@@ -12,6 +12,11 @@ import kotlin.math.sqrt
  */
 class YukkuriTtsTest {
 
+    /** CI で見えるように診断値を注釈として出す。 */
+    private fun report(msg: String) {
+        println("::error::DIAG $msg")
+    }
+
     // ---------------------------------------------------------------- 解析
     private fun readWave(w: FloatArray, sr: Int): FloatArray = w
 
@@ -147,9 +152,9 @@ class YukkuriTtsTest {
         val normal = centroid(YukkuriTts.synthesize("あああ", emotion = "normal"), 22050)
         val joy = centroid(YukkuriTts.synthesize("あああ", emotion = "joy", strength = 0.9f), 22050)
         val sad = centroid(YukkuriTts.synthesize("あああ", emotion = "sad", strength = 0.9f), 22050)
-        println("centroid normal=$normal joy=$joy sad=$sad")
-        assertTrue("喜びの方が明るい", joy > normal)
-        assertTrue("悲しみの方が暗い", sad < normal)
+        report("centroid normal=%.1f joy=%.1f sad=%.1f".format(normal, joy, sad))
+        assertTrue("喜びの方が明るい: %.1f vs %.1f".format(joy, normal), joy > normal)
+        assertTrue("悲しみの方が暗い: %.1f vs %.1f".format(sad, normal), sad < normal)
     }
 
     @Test
@@ -165,15 +170,16 @@ class YukkuriTtsTest {
         val w = YukkuriTts.synthesize("あーーーー", emotion = "normal")
         val sr = 22050
         val n = 4096
-        val start = minOf(3000, maxOf(0, w.size - n - 1))
+        val start = minOf(2000, maxOf(0, w.size - n - 1))
+        val f0 = estimateF0(w, sr)
         var maxHarm = 1e-9
         var maxMid = 1e-9
         for (k in 2..4) {
-            maxHarm = maxOf(maxHarm, bandMax(w, start, n, sr, 222.0 * k))
-            maxMid = maxOf(maxMid, bandMax(w, start, n, sr, 222.0 * k + 111.0))
+            maxHarm = maxOf(maxHarm, bandMax(w, start, n, sr, f0 * k))
+            maxMid = maxOf(maxMid, bandMax(w, start, n, sr, f0 * k + f0 / 2))
         }
         val ratioDb = 20.0 * kotlin.math.log10(maxMid / maxHarm)
-        println("inter-harmonic noise = $ratioDb dB")
+        report("interharmonic ratio=%.1f dB f0=%.1f harm=%.4g mid=%.4g size=%d".format(ratioDb, f0, maxHarm, maxMid, w.size))
         assertTrue("倍音間ノイズが -20dB 未満: $ratioDb", ratioDb < -20.0)
     }
 
@@ -221,7 +227,7 @@ class YukkuriTtsTest {
         var count = 0
         for (v in p.f0) if (v > 0f) { sum += v; count++ }
         val mean = sum / count
-        println("kotlin f0 mean = $mean (python 223.52)")
+        report("hello frames=%d f0mean=%.2f (python 371 / 223.52)".format(p.frameCount, mean))
         assertTrue("F0 平均が Python 版と近い: $mean", abs(mean - 223.52) < 12.0)
 
         // marisa + 遅め + 音程 -2 半音
@@ -234,7 +240,7 @@ class YukkuriTtsTest {
         var cm = 0
         for (v in pm.f0) if (v > 0f) { sm += v; cm++ }
         val meanM = sm / cm
-        println("kotlin marisa f0 mean = $meanM (python 130.08)")
+        report("marisa frames=%d f0mean=%.2f (python 313 / 130.08)".format(pm.frameCount, meanM))
         assertTrue("まりさの F0 平均: $meanM", abs(meanM - 130.08) < 12.0)
     }
 
