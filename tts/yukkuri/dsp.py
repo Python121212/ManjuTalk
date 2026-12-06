@@ -221,7 +221,7 @@ class Params:
 
 
 # 摩擦音の音量を母音に対してどこまで許すか（これ以上は「ち」寄りに聞こえる）
-target_fric_ratio = 0.7
+target_fric_ratio = 0.5
 
 
 def synthesize(p: Params, seed: int = 0) -> np.ndarray:

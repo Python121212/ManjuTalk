@@ -354,9 +354,11 @@ def _plan_frames(moras: list[Mora], utt: Utterance, vp: VoiceProfile,
                     asp = tgt.aspiration * (0.4 + 0.6 * frac)
                     p = (1.0 - cl) * (vo if vo > 0 else 0.0) * pw
                     plans.append(dict(start=0, frames=1, f0=f0v,
-                                      # 無声子音の下限。0.12 だと母音の 1/6 の音量になり
-                                      # 「こもった機械音」になる（k/h/t/s が 0.15 対 母音 0.89）。
-                                      power=max(0.35 * pw, p),
+                                      # 無声破裂音の下限。0.12 だと母音の 1/6 の音量に
+                                      # なり「こもった機械音」になる。ただし摩擦音は
+                                      # 独自に音量を揃えているので、ここでは上げない
+                                      # （上げると「す」の摩擦が 2.3 倍に膨らむ）。
+                                      power=max((0.12 if tgt.frication >= 0.5 else 0.35) * pw, p),
                                       voicing=vo, aspiration=asp,
                                       frication=fr,
                                       fric_center=tgt.fric_center,

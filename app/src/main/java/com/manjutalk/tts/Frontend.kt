@@ -276,7 +276,9 @@ object Frontend {
                         }
                         val asp = tgt.aspiration * (0.4f + 0.6f * frac)
                         val p = (1f - cl) * (if (vo > 0f) vo else 0f) * pw
-                        plans.add(Plan(0, 1, f0v, maxOf(0.35f * pw, p), vo, asp, fr,
+                        // 摩擦音は独自に音量を揃えているので上げない（上げると「す」が膨らむ）
+                        val minPow = if (tgt.frication >= 0.5f) 0.12f else 0.35f
+                        plans.add(Plan(0, 1, f0v, maxOf(minPow * pw, p), vo, asp, fr,
                             tgt.fricCenter, maxOf(400f, tgt.fricBw), tgt.nasal, tiltV, fsc, cf))
                     }
                     vdur = maxOf(0.02, dur - cdur)

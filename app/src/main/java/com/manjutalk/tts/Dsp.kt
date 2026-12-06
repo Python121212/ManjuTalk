@@ -591,7 +591,7 @@ object Dsp {
     private const val SR_FOR_BAND = 22050.0
 
     /** 摩擦音の音量を母音に対してどこまで許すか（これ以上は「ち」寄りに聞こえる）。 */
-    private const val FRIC_RATIO = 0.7
+    private const val FRIC_RATIO = 0.5
 
     /** フレーム列の移動平均（エンベロープの段差＝クリック防止）。 */
     private fun smoothFrames(x: FloatArray, n: Int): FloatArray {
