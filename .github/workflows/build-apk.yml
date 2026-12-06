@@ -55,9 +55,10 @@ jobs:
         run: |
           ./gradlew testReleaseUnitTest --stacktrace > test-output.txt 2>&1
           code=$?
-          # 失敗したテスト名を先に出す（XML が最も確実）
-          python3 scripts/report_test_failures.py || true
-          tail -n 60 test-output.txt
+          # アノテーションは 1 ステップ 10 件まで。失敗名だけに絞る。
+          python3 scripts/report_test_failures.py --max 8 || true
+          echo "::error::--- gradle log tail ---"
+          tail -n 2 test-output.txt
           exit $code
 
       - name: Upload test output
@@ -78,23 +79,16 @@ jobs:
               echo "::error::$line"
             done
           fi
-          if [ -f test-output.txt ] && grep -q "DIAG" test-output.txt; then
-            grep "DIAG" test-output.txt | head -n 20 | while IFS= read -r line; do
-              echo "::error::${line#*DIAG }"
-            done
+          # DIAG は数値の記録なのでアノテーションにしない（上限を消費する）
+          if [ -f test-output.txt ]; then
+            grep "DIAG" test-output.txt | head -n 40 || true
           fi
           # 失敗したテスト名とメッセージは XML から取る（Gradle の
           # コンソール出力には名前が出ないことがある）
-          python3 scripts/report_test_failures.py
-          echo "::error::--- first 40 lines mentioning failures ---"
-          grep -n -iE "fail|error|exception" test-output.txt | head -n 40 | while IFS= read -r line; do
+          python3 scripts/report_test_failures.py --max 8 || true
+          tail -n 2 test-output.txt | while IFS= read -r line; do
             echo "::error::${line}"
           done
-          echo "::error::--- console tail ---"
-          tail -n 25 test-output.txt | while IFS= read -r line; do
-            echo "::error::${line}"
-          done
-          echo "::error::Unit tests failed."
 
       - name: Build release APK
         run: |

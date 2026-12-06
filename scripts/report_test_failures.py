@@ -12,8 +12,16 @@ from pathlib import Path
 
 
 def main(argv: list[str]) -> int:
+    limit = 10
+    args: list[str] = []
+    it = iter(argv[1:])
+    for a in it:
+        if a == "--max":
+            limit = int(next(it))
+        else:
+            args.append(a)
     results = Path("app/build/test-results/testReleaseUnitTest")
-    files = sorted(results.glob("*.xml")) if not argv[1:] else [Path(a) for a in argv[1:]]
+    files = sorted(results.glob("*.xml")) if not args else [Path(a) for a in args]
     failed = 0
     for path in files:
         if not path.is_file():
@@ -25,6 +33,8 @@ def main(argv: list[str]) -> int:
         for tc in root.iter("testcase"):
             for fail in tc.findall("failure"):
                 failed += 1
+                if failed > limit:
+                    continue
                 msg = (fail.get("message") or "").replace("\n", " ")[:180]
                 print(f"::error::FAILED {tc.get('name')} :: {msg}")
     if failed == 0:
