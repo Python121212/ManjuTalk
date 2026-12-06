@@ -21,3 +21,5 @@ app/release.keystore
 *.p12
 *.pem
 signing/
+
+signing-out/

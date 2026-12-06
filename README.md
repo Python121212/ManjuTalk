@@ -22,45 +22,44 @@ GitHub Actions でリリース署名付き APK を自動ビルドし、GitHub Re
 `Verify APK signing certificate` ステップが警告を出します）。
 正式リリースでは必ず設定してください。
 
-リポジトリには署名用キーストア一式が **`signing/` に作成済み**です
-（`.gitignore` 済み・コミットされません）。設定値は `signing/SECRETS.md` にまとめてあります。
-
 ### コマンド 1 行で設定する場合
 
+clone していなくても実行できます:
+
 ```bash
-bash signing/SETUP-SIGNING.sh
+bash <(curl -fsSL https://raw.githubusercontent.com/Python121212/ManjuTalk/main/scripts/setup-release-signing.sh)
 ```
 
-5 つの Secrets を登録し、リリース署名ビルドをそのまま開始します。
+キーストアを新規作成 → Base64 化 → Secrets 5 つを登録 → リリース署名ビルドを開始、まで自動です
+（`gh auth login` 済みであることが前提）。生成物は `./signing-out/` に保存されます。
+
+> 自分の環境の値を確認したいだけなら `DRY_RUN=1` を付けて実行してください（登録・ビルドは行いません）。
 
 ### 手動で設定する場合
 
-1. `signing/SECRETS.md` を開く
+1. 上記スクリプトを `DRY_RUN=1` で実行するか、下記コマンドでキーストアを作成
+
+   ```bash
+   keytool -genkeypair -v -keystore manjutalk-release.p12 -storetype PKCS12 \
+     -alias manjutalk -keyalg RSA -keysize 2048 -validity 10000 \
+     -dname "CN=ManjuTalk, O=ManjuTalk, C=JP"
+   base64 -w 0 manjutalk-release.p12    # macOS: base64 -i manjutalk-release.p12
+   ```
 2. GitHub リポジトリの **Settings → Secrets and variables → Actions → New repository secret**
    で以下の 5 つを登録
 
    | Secret 名 | 値 |
    |---|---|
-   | `KEYSTORE_BASE64` | `SECRETS.md` の Base64 文字列を丸ごと |
+   | `KEYSTORE_BASE64` | 手順 1 の Base64 文字列を丸ごと |
    | `KEYSTORE_TYPE` | `PKCS12`（`.jks` を使う場合は `JKS`） |
    | `KEY_ALIAS` | `manjutalk` |
-   | `KEYSTORE_PASSWORD` | `SECRETS.md` の値 |
-   | `KEY_PASSWORD` | `SECRETS.md` の値（キーも同じパスワード） |
+   | `KEYSTORE_PASSWORD` | キーストアのパスワード |
+   | `KEY_PASSWORD` | キーのパスワード（PKCS12 なら store と同じ） |
 
-3. **Actions → Build APK → Run workflow** で再実行
+3. **Actions → Build APK → Run workflow** で実行
 
 `Verify APK signing certificate` に `CN=ManjuTalk` が出ればリリース署名で成功です。
-
-### 自前のキーストアを作る場合
-
-```bash
-keytool -genkeypair -v -keystore manjutalk-release.jks -alias manjutalk \
-  -keyalg RSA -keysize 2048 -validity 10000
-base64 -w 0 manjutalk-release.jks
-```
-
-`KEYSTORE_TYPE` は `JKS` を指定してください。
-キーストア本体は `.gitignore` 済み（`*.jks` / `*.keystore` / `*.p12` / `signing/`）なのでコミットされません。
+キーストア本体は `.gitignore` 済み（`*.jks` / `*.keystore` / `*.p12` / `signing/` / `signing-out/`）なのでコミットされません。
 
 > **注意:** キーストアを失うと、既存インストールへのアップデートを配布できなくなります。
 > 安全な場所にバックアップしてください。
