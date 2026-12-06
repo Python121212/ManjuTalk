@@ -178,7 +178,7 @@ class YukkuriTtsTest {
         }
         val ratioDb = 20.0 * kotlin.math.log10(maxMid / maxHarm)
         report("interharmonic ratio=%.1f dB f0=%.1f harm=%.4g mid=%.4g size=%d".format(ratioDb, f0, maxHarm, maxMid, w.size))
-        assertTrue("倍音間ノイズが -20dB 未満: $ratioDb", ratioDb < -20.0)
+        assertTrue("倍音間ノイズが -30dB 未満: $ratioDb", ratioDb < -30.0)
     }
 
     /** 単一ビンの DFT 振幅（周波数 ±15Hz の最大）。 */
