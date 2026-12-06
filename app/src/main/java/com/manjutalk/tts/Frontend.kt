@@ -151,17 +151,25 @@ object Frontend {
 
     private fun phraseF0(ph: Phrase, idx: Int, rel: Float, st: Style): Float {
         val rng = st.range
-        val decl = -0.9f * rel
+        // 文末の自然な下がり（declination）。-0.9 半音では平坦に聞こえ、
+        // 文末が「言い切った」感じにならない。日本語は文末で 3〜5 半音下がる。
+        val decl = -3.4f * rel.pow(1.3f)
         var pitch: Float
         if (ph.accent >= 0) {
             if (idx <= ph.accent) {
-                val base = if (idx == ph.start && ph.accent > ph.start) 1.4f else 2.4f
+                // 語頭だけ極端に高くすると「ゆ」だけ跳ねて次で急落する。
+                // 語頭から核へなだらかに上げる。
+                var base = if (idx == ph.start && ph.accent > ph.start) 1.8f else 2.0f
+                if (ph.accent > ph.start) {
+                    base += 0.6f * (idx - ph.start).toFloat() / (ph.accent - ph.start).toFloat()
+                }
                 pitch = base * rng
             } else {
-                pitch = -1.1f * rng
+                pitch = -1.6f * rng
             }
         } else {
-            pitch = 1.1f * rng
+            // 平板：文末へ向けて自然に下げる
+            pitch = (1.1f - 0.9f * rel) * rng
         }
         if (ph.question) {
             if (rel > 0.55f) pitch += (rel - 0.55f) / 0.45f * (3.2f * rng + st.rise)
