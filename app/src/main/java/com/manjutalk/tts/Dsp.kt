@@ -546,6 +546,31 @@ object Dsp {
         return out
     }
 
+    /** [lo, hi) Hz 帯だけ残した信号。 */
+    private fun bandPass(x: FloatArray, lo: Double, hi: Double): FloatArray {
+        if (x.size < 32) return FloatArray(0)
+        val n = nextPow2(x.size)
+        val padded = FloatArray(n)
+        System.arraycopy(x, 0, padded, 0, x.size)
+        val half = n / 2 + 1
+        val specRe = FloatArray(half)
+        val specIm = FloatArray(half)
+        fft(padded, specRe, specIm)
+        val fullRe = FloatArray(n)
+        val fullIm = FloatArray(n)
+        for (k in 0 until half) { fullRe[k] = specRe[k]; fullIm[k] = specIm[k] }
+        for (k in 0 until half) {
+            val f = k.toDouble() * SR_FOR_BAND / n
+            if (f < lo || f >= hi) { fullRe[k] = 0f; fullIm[k] = 0f }
+        }
+        for (k in 1 until n / 2) {
+            fullRe[n - k] = fullRe[k]
+            fullIm[n - k] = -fullIm[k]
+        }
+        ifft(fullRe, fullIm)
+        return FloatArray(x.size) { fullRe[it] }
+    }
+
     private fun rmsOf(x: FloatArray): Double {
         if (x.isEmpty()) return 0.0
         var sum = 0.0
