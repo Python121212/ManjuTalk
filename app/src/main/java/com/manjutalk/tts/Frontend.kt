@@ -271,8 +271,10 @@ object Frontend {
                 val breath = blendStyle(m.emotion, m.strength).breath
                 for (k in 0 until nv) {
                     val frac = k.toFloat() / maxOf(1, nv - 1)
-                    var env = minOf(1f, frac / 0.12f + 0.35f) * minOf(1f, (1f - frac) / 0.15f + 0.55f)
-                    env = env.coerceIn(0.75f, 1f)
+                    // 立ち上がり・減衰は滑らかに（急峻だとクリック＝歯擦音に聞こえる）
+                    var env = minOf(1f, 0.30f + 0.70f * (frac / 0.30f)) *
+                        minOf(1f, 0.55f + 0.45f * ((1f - frac) / 0.25f))
+                    env = env.coerceIn(0.55f, 1f)
                     plans.add(Plan(0, 1, f0v, pw * env, 1f, 0.02f + 0.5f * breath, 0f, 0f, 0f, 0f,
                         tiltV, fsc, vowelF))
                 }

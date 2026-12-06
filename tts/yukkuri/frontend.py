@@ -358,8 +358,9 @@ def _plan_frames(moras: list[Mora], utt: Utterance, vp: VoiceProfile,
             for k in range(nv):
                 frac = k / max(1, nv - 1)
                 # 母音の立ち上がり・減衰（AquesTalk はここが明瞭さの鍵）
-                env = min(1.0, frac / 0.12 + 0.35) * min(1.0, (1.0 - frac) / 0.15 + 0.55)
-                env = max(0.75, min(1.0, env))
+                # 立ち上がり・減衰は滑らかに（急峻だとクリック＝歯擦音に聞こえる）
+                env = min(1.0, 0.30 + 0.70 * (frac / 0.30)) * min(1.0, 0.55 + 0.45 * ((1.0 - frac) / 0.25))
+                env = max(0.55, min(1.0, env))
                 plans.append(dict(start=0, frames=1, f0=f0v,
                                   power=pw * env,
                                   voicing=1.0, aspiration=0.02 + 0.5 * _blend_style(m.emotion, m.strength)["breath"],
