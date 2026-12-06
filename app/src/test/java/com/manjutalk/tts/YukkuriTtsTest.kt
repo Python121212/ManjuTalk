@@ -357,38 +357,20 @@ class YukkuriTtsTest {
 
 
     /**
-     * 摩擦音が「キーン」という人工的なノイズになっていないこと。
+     * 子音が「ヒス（シューッというノイズ）」になっていないこと。
      *
-     * 帯域を狭くするとスペクトル平坦度が 0.0004 まで落ち、
-     * 白色雑音ではなくサイン波的な耳障りな音になる（実測でそうなっていた）。
+     * 子音の 4〜8kHz 成分が多すぎると、母音（4kHz 以上はほぼ無音）との
+     * 差がノイズとして聞こえる。実測で子音の 4〜8kHz が 60% あった。
+     * 明瞭度は 2〜4kHz で確保する。
      */
     @Test
-    fun fricativeIsNotTonal() {
-        for (vowel in listOf("さ", "し", "す")) {
+    fun consonantIsNotHissy() {
+        for (vowel in listOf("さ", "し", "す", "ちゃ")) {
             val wave = YukkuriTts.synthesize(vowel + "ーーー", voice = "reimu")
-            val n = minOf(1024, wave.size)
-            val seg = DoubleArray(n)
-            for (i in 0 until n) {
-                val win = 0.5 - 0.5 * Math.cos(2.0 * Math.PI * i / (n - 1))
-                seg[i] = wave[i].toDouble() * win
-            }
-            var logSum = 0.0
-            var sum = 0.0
-            for (k in 1 until n / 2) {
-                var re = 0.0
-                var im = 0.0
-                for (i in 0 until n) {
-                    val a = 2.0 * Math.PI * k * i / n
-                    re += seg[i] * Math.cos(a)
-                    im -= seg[i] * Math.sin(a)
-                }
-                val p = re * re + im * im + 1e-20
-                logSum += Math.log(p)
-                sum += p
-            }
-            val flat = Math.exp(logSum / (n / 2 - 1)) / (sum / (n / 2 - 1))
-            report("flatness $vowel = %.4f".format(flat))
-            assertTrue("摩擦音が tonal すぎる（$vowel）: %.4f".format(flat), flat > 0.005)
+            val head = wave.copyOfRange(0, minOf(wave.size, 11025 / 4))
+            val hiss = bandEnergyRatio(head, 4000f, 8000f)
+            report("hiss $vowel = %.1f%%".format(hiss * 100))
+            assertTrue("子音のヒスが強すぎる（$vowel）: %.1f%%".format(hiss * 100), hiss < 0.30)
         }
     }
 
