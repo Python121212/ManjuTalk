@@ -375,6 +375,11 @@ def synthesize(p: Params, seed: int = 0) -> np.ndarray:
     # 軽いサチュレーションとハイパスで「ゆっくり」らしい張りを出す
     y = np.tanh(y * 1.4) * 0.85
     y = _highpass(y, sr, 70.0)
+    # 帯域制限（AquesTalk10 は 16kHz、Nyquist 8kHz）。tanh の飽和で生じた
+    # 8kHz 以上の成分は「折り返し」として耳に付き、特に「い」で目立つ。
+    # 7kHz の 2 次ローパスで 8kHz 以上を実質落とすと、8-11kHz の
+    # エネルギーが 0.60% → 0.15% になり、声の質感はほぼ変わらない。
+    y = _lowpass2(y, sr, 7000.0)
     # 最終ゲインは「有声部の RMS」で決める。全体のピークで正規化すると
     # 摩擦音やバーストの尖ったピークに引っ張られ、母音が小さくなる
     # （子音のある音だけ母音が 1/40 に潰れていた）。
@@ -604,6 +609,26 @@ def _breath_modulation(breath: np.ndarray, sr: int, rng) -> np.ndarray:
     mod = np.interp(np.arange(n), t_knots, knots)
     # breath=1 で ±35% の振幅ゆらぎ
     return np.clip(1.0 + 0.35 * breath * mod, 0.2, 1.8)
+
+
+def _lowpass2(x: np.ndarray, sr: int, fc: float, q: float = 0.7071) -> np.ndarray:
+    """2 次バターワース・ローパス（帯域制限用）。"""
+    if len(x) == 0:
+        return x
+    w0 = 2.0 * np.pi * fc / sr
+    c = float(np.cos(w0))
+    alpha = float(np.sin(w0) / (2.0 * q))
+    b0, b1, b2 = (1.0 - c) / 2.0, 1.0 - c, (1.0 - c) / 2.0
+    a0, a1, a2 = 1.0 + alpha, -2.0 * c, 1.0 - alpha
+    b0, b1, b2, a1, a2 = b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0
+    y = np.empty_like(x)
+    x1 = x2 = y1 = y2 = 0.0
+    for i in range(len(x)):
+        v = float(x[i])
+        o = b0 * v + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+        x2, x1, y2, y1 = x1, v, y1, o
+        y[i] = o
+    return y
 
 
 def _highpass(x: np.ndarray, sr: int, fc: float) -> np.ndarray:
