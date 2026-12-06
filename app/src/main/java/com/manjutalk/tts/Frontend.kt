@@ -264,9 +264,10 @@ object Frontend {
                         val fr: Float
                         val cl: Float
                         if (isFricative) {
-                            // 立ち上がりから摩擦が始まり、母音へなめらかに移る
+                            // 摩擦音は 10〜20ms で立ち上がり、その後は一定。
+                            // 長い傾斜はそれ自体が「揺らぎ」として聞こえザラつく。
                             vo = tgt.voicing
-                            fr = tgt.frication * minOf(1f, 0.45f + 0.55f * frac)
+                            fr = tgt.frication * (0.75f + 0.25f * minOf(1f, frac / 0.12f))
                             cl = 0f
                         } else {
                             val isBurst = frac > 0.55f

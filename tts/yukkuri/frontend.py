@@ -342,8 +342,11 @@ def _plan_frames(moras: list[Mora], utt: Utterance, vp: VoiceProfile,
                 for k in range(n):
                     frac = k / max(1, n - 1)
                     if is_fricative:
-                        # 立ち上がりから摩擦が始まり、母音へなめらかに移る
-                        fr = tgt.frication * min(1.0, 0.45 + 0.55 * frac)
+                        # 摩擦音は 10〜20ms で立ち上がり、その後は一定。
+                        # 105ms かけて徐々に上げると、その傾斜が「揺らぎ」として
+                        # 聞こえザラつく（実測: 振幅変動 17%）。
+                        ramp = min(1.0, frac / 0.12)
+                        fr = tgt.frication * (0.75 + 0.25 * ramp)
                         cl = 0.0
                         vo = tgt.voicing
                     else:
