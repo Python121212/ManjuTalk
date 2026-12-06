@@ -76,8 +76,8 @@ jobs:
             done
           fi
           if [ -f test-output.txt ] && grep -q "FRAMES" test-output.txt; then
-            grep "FRAMES" test-output.txt | head -n 40 | while IFS= read -r line; do
-              echo "::error::${line#*FRAMES }"
+            grep -E "FRAMES|PLANS" test-output.txt | head -n 60 | while IFS= read -r line; do
+              echo "::error::$line"
             done
           fi
           echo "::error::--- failed tests ---"
