@@ -79,11 +79,11 @@ object Dsp {
         "p" to ConsonantTarget(55f, vowel("a"), voicing = 0f, closure = 0.90f, frication = 0.30f, fricCenter = 1500f, fricBw = 1200f),
         "b" to ConsonantTarget(45f, vowel("a"), voicing = 0.30f, closure = 0.60f, frication = 0.22f, fricCenter = 1300f, fricBw = 1100f, nasal = 0.22f),
         // 破擦音
-        "c" to ConsonantTarget(62f, vowel("i"), voicing = 0f, closure = 0.62f, frication = 0.70f, fricCenter = 3900f, fricBw = 1800f),
+        "c" to ConsonantTarget(62f, vowel("i"), voicing = 0f, closure = 0.62f, frication = 0.70f, fricCenter = 3300f, fricBw = 2400f),
         "j" to ConsonantTarget(60f, vowel("i"), voicing = 0.30f, closure = 0.45f, frication = 0.55f, fricCenter = 3000f, fricBw = 1700f),
         "z" to ConsonantTarget(65f, vowel("u"), voicing = 0.35f, frication = 0.60f, fricCenter = 4200f, fricBw = 2200f),
         // 摩擦音
-        "s" to ConsonantTarget(105f, vowel("i"), voicing = 0f, frication = 0.90f, fricCenter = 3900f, fricBw = 4800f),
+        "s" to ConsonantTarget(105f, vowel("i"), voicing = 0f, frication = 0.90f, fricCenter = 3400f, fricBw = 2800f),
         "f" to ConsonantTarget(75f, vowel("u"), voicing = 0f, frication = 0.55f, fricCenter = 2600f, fricBw = 2400f),
         "h" to ConsonantTarget(65f, vowel("a"), voicing = 0.10f, aspiration = 0.75f, frication = 0.28f, fricCenter = 1800f, fricBw = 2400f),
         // 鼻音
