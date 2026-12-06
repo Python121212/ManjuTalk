@@ -52,8 +52,6 @@ jobs:
 
       # TTS エンジン（純粋な Kotlin）のロジック検証。APK より先に失敗を検出する。
       - name: Test TTS engine (JVM unit tests)
-        env:
-          TTS_DEBUG: "1"
         run: |
           ./gradlew testReleaseUnitTest --stacktrace > test-output.txt 2>&1
           code=$?
@@ -73,11 +71,6 @@ jobs:
           if [ -f test-output.txt ] && grep -q "DIAG" test-output.txt; then
             grep "DIAG" test-output.txt | head -n 20 | while IFS= read -r line; do
               echo "::error::${line#*DIAG }"
-            done
-          fi
-          if [ -f test-output.txt ] && grep -q "FRAMES" test-output.txt; then
-            grep -E "FRAMES|PLANS" test-output.txt | head -n 60 | while IFS= read -r line; do
-              echo "::error::$line"
             done
           fi
           echo "::error::--- failed tests ---"
