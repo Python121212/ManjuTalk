@@ -83,7 +83,7 @@ object Dsp {
         "j" to ConsonantTarget(60f, vowel("i"), voicing = 0.30f, closure = 0.45f, frication = 0.55f, fricCenter = 3000f, fricBw = 1700f),
         "z" to ConsonantTarget(65f, vowel("u"), voicing = 0.35f, frication = 0.60f, fricCenter = 4200f, fricBw = 2200f),
         // 摩擦音
-        "s" to ConsonantTarget(105f, vowel("i"), voicing = 0f, frication = 0.90f, fricCenter = 4400f, fricBw = 2400f),
+        "s" to ConsonantTarget(105f, vowel("i"), voicing = 0f, frication = 0.90f, fricCenter = 3900f, fricBw = 4800f),
         "f" to ConsonantTarget(75f, vowel("u"), voicing = 0f, frication = 0.55f, fricCenter = 2600f, fricBw = 2400f),
         "h" to ConsonantTarget(65f, vowel("a"), voicing = 0.10f, aspiration = 0.75f, frication = 0.28f, fricCenter = 1800f, fricBw = 2400f),
         // 鼻音
