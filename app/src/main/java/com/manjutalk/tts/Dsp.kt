@@ -186,9 +186,11 @@ object Dsp {
             val rad = maxOf(2f * kotlin.math.sin((Math.PI * f / sr).toFloat() + 1e-6f), 1e-5f)
             // 低域シェルフ：基音（200Hz 付近）を +6dB。
             // 共鳴器だけだと基音が F1 より 25〜34dB 低く、声が薄い。
-            val lg = Math.log((maxOf(f, 80f) / 200.0)) / Math.log(2.0)
+            // 中心 150Hz・+3dB。2.0@200Hz まで持ち上げると 1kHz 付近の
+            // 谷が深くなり「こもる」（Python 実装と揃える）。
+            val lg = Math.log((maxOf(f, 80f) / 150.0)) / Math.log(2.0)
             val low = Math.exp(-0.5 * lg * lg).toFloat()
-            h[i] = h[i] * hSrc * rad * (1f + 2f * low)
+            h[i] = h[i] * hSrc * rad * (1f + 1f * low)
         }
         var mx = 0f
         for (i in 0 until m) if (h[i] > mx) mx = h[i]
@@ -285,6 +287,24 @@ object Dsp {
         val fadeOut = (sr * 0.008).toInt()
         if (fadeOut in 1 until n) {
             for (i in 0 until fadeOut) y[n - 1 - i] = y[n - 1 - i] * (i.toFloat() / fadeOut)
+        }
+        // tanh の前に有声部の RMS を 0.16 に揃える（Python 実装と同じ）。
+        // これをしないと振幅が O(1) のまま tanh に入り、ハードクリップ
+        // 相当になって広帯域の高調波＝8kHz 以上の折り返しノイズが出る
+        // （実測 0.786%、正規化ありなら 0.002%）。
+        run {
+            var sum = 0.0
+            var cnt = 0
+            for (i in 0 until n) {
+                if (power[i] > 0.25f) { val v = y[i].toDouble(); sum += v * v; cnt++ }
+            }
+            if (cnt > sr / 50) {
+                val cur = Math.sqrt(sum / cnt)
+                if (cur > 1e-9) {
+                    val g = (0.16 / cur).coerceIn(0.4, 2.5).toFloat()
+                    for (i in 0 until n) y[i] = y[i] * g
+                }
+            }
         }
         for (i in 0 until n) y[i] = kotlin.math.tanh(y[i] * 1.4f) * 0.85f
         highpass(y, sr, 70f)
