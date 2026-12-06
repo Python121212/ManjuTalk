@@ -18,33 +18,42 @@ GitHub Actions でリリース署名付き APK を自動ビルドし、GitHub Re
 
 ## リリース署名の設定（初回のみ）
 
-リリース署名にはキーストア（`.jks` / `.keystore`）が必要です。
-未設定の間はデバッグ署名にフォールバックしてビルドしますが、正式リリースでは必ず設定してください。
+未設定の間はデバッグ署名にフォールバックしてビルドします（ワークフローの
+`Verify APK signing certificate` ステップが警告を出します）。
+正式リリースでは必ず設定してください。
 
-1. キーストアを作成（ローカルで実行）
+リポジトリには署名用キーストア一式が **`signing/` に作成済み**です
+（`.gitignore` 済み・コミットされません）。設定値は `signing/SECRETS.md` にまとめてあります。
 
-   ```bash
-   keytool -genkeypair -v -keystore manjutalk-release.jks -alias manjutalk \
-     -keyalg RSA -keysize 2048 -validity 10000
-   ```
-
-2. Base64 化
-
-   ```bash
-   base64 -w 0 manjutalk-release.jks
-   ```
-
-3. GitHub リポジトリの **Settings → Secrets and variables → Actions** に登録
+1. `signing/SECRETS.md` を開く
+2. GitHub リポジトリの **Settings → Secrets and variables → Actions → New repository secret**
+   で以下の 5 つを登録
 
    | Secret 名 | 値 |
    |---|---|
-   | `KEYSTORE_BASE64` | 上記 Base64 文字列 |
-   | `KEY_ALIAS` | `manjutalk`（keytool の alias） |
-   | `KEYSTORE_PASSWORD` | キーストアのパスワード |
-   | `KEY_PASSWORD` | キーのパスワード |
+   | `KEYSTORE_BASE64` | `SECRETS.md` の Base64 文字列を丸ごと |
+   | `KEYSTORE_TYPE` | `PKCS12`（`.jks` を使う場合は `JKS`） |
+   | `KEY_ALIAS` | `manjutalk` |
+   | `KEYSTORE_PASSWORD` | `SECRETS.md` の値 |
+   | `KEY_PASSWORD` | `SECRETS.md` の値（キーも同じパスワード） |
 
-設定後は次回ビルドからリリース署名で APK が生成されます。
-キーストア本体（`.jks`）は `.gitignore` 済みなのでコミットされません。
+3. **Actions → Build APK → Run workflow** で再実行
+
+`Verify APK signing certificate` に `CN=ManjuTalk` が出ればリリース署名で成功です。
+
+### 自前のキーストアを作る場合
+
+```bash
+keytool -genkeypair -v -keystore manjutalk-release.jks -alias manjutalk \
+  -keyalg RSA -keysize 2048 -validity 10000
+base64 -w 0 manjutalk-release.jks
+```
+
+`KEYSTORE_TYPE` は `JKS` を指定してください。
+キーストア本体は `.gitignore` 済み（`*.jks` / `*.keystore` / `*.p12` / `signing/`）なのでコミットされません。
+
+> **注意:** キーストアを失うと、既存インストールへのアップデートを配布できなくなります。
+> 安全な場所にバックアップしてください。
 
 ## ローカルビルド
 
