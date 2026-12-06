@@ -92,3 +92,14 @@ python3 -m tts.tests.test_engine
 - 漢字かな交じり文は janome で読み変換
 
 設計とチューニング記録: [docs/tts-engine.md](docs/tts-engine.md)
+
+### Android アプリ（端末上で喋る）
+
+同じエンジンを Kotlin に移植し、APK 内で完結して音声合成します（オフライン・学習済みモデル不要）。
+アプリを開くとテキスト入力・声（れいむ/まりさ）・感情・速さ・音程を選んで再生、WAV 保存ができます。
+
+| ファイル | 内容 |
+|---|---|
+| `app/src/main/java/com/manjutalk/tts/` | エンジン本体（TextParser / Frontend / Dsp / Player） |
+| `app/src/main/java/com/manjutalk/MainActivity.kt` | 操作画面 |
+| `app/src/test/java/com/manjutalk/tts/YukkuriTtsTest.kt` | Python 版と数値一致を検証する単体テスト |

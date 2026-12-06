@@ -121,3 +121,53 @@ speak("こんにちは", out="a.wav", voice="reimu", emotion="joy", strength=0.8
 2. **F0 モデル**：`frontend.build_params()` の出力を差し替えればニューラル韻律も接続可能
 3. **声道モデル**：`dsp.Params` の `formants` を外部（WORLD 等）から供給可能
 4. **Android 移植**：`dsp.py` の処理は FFT/IFFT とフィルタのみ。Kotlin＋CPU でそのまま動く規模
+
+---
+
+## Android 移植（Kotlin）
+
+`app/src/main/java/com/manjutalk/tts/` に同エンジンを Kotlin で実装。
+**学習済みモデルもネイティブライブラリも使わず**、端末上で完結して喋る。
+
+| ファイル | 役割 | 対応する Python |
+|---|---|---|
+| `tts/TextParser.kt` | 記法パーサ・モーラ分割・感情タグ | `tts/yukkuri/text.py` |
+| `tts/Frontend.kt` | F0/パワー計画・3 声・9 感情 | `tts/yukkuri/frontend.py` |
+| `tts/Dsp.kt` | Klatt 縦続フォルマント合成・FFT・ノイズ | `tts/yukkuri/dsp.py` |
+| `tts/YukkuriTts.kt` | 公開 API（synthesize / play） | `tts/yukkuri/__init__.py` |
+| `tts/Player.kt` | AudioTrack 再生 | （Python は wave 書き出し） |
+| `WavWriter.kt` | 16bit モノラル WAV 保存 | `write_wav` |
+
+`Dsp` / `Frontend` / `TextParser` は `android.*` に依存しないので、JVM 単体テストで波形まで検証できる。
+
+### 移植で揃えた点（Python と数値一致）
+
+| 項目 | 結果 |
+|---|---|
+| 「こんにちは、ゆっくりしていってね。」 | 371 フレーム / F0 平均 223.52Hz（完全一致） |
+| 「ゆっくりしていってね！」まりさ・速度0.8・-2半音 | 316 フレーム / F0 平均 130.17Hz（完全一致） |
+| 倍音間ノイズ | -46.0dB（Python 版 -45.6dB と同等） |
+| 感情の明暗 | normal 1103Hz / joy 1140Hz / sad 929Hz |
+
+### 移植で見つかった罠
+
+1. **Kotlin の `FloatArray` に複合代入（`+=`）は使えない** → `x[i] = x[i] + ...` に展開
+2. **`Math.round` は四捨五入、Python の `round` は銀行家丸め** → まず `Math.rint` に統一
+3. **それでも 1 フレームずれる** → `0.1575 / 0.005` が
+   `31.499999999999996`（Python）と `31.500000000000004`（Kotlin）になり、
+   ちょうど .5 の丸め境界で分岐。両言語を `floor(x/0.005 + 0.5 + 1e-6)` に統一して解消
+4. **FFT は基数 2 のみ** → 窓長を 2 のべき乗に切り上げ（`nextPow2`）
+5. **摩擦ノイズのゲイン** に `power` を掛け忘れると母音に対して子音が小さくなる
+
+### ビルドと検証
+
+```bash
+# CI が PR/push ごとに実行
+./gradlew testReleaseUnitTest   # エンジンのロジック検証（JVM）
+./gradlew assembleRelease       # APK
+
+# 期待値の再生成（Python 側）
+python3 scripts/gen_golden.py   # → app/src/test/resources/golden_f0.json
+```
+
+APK は毎回リリース署名され、Releases に `Build <番号>` として公開される。
