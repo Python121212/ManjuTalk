@@ -237,7 +237,7 @@ def build_params(utt: Utterance, *, sr: int = 22050, text: str = "") -> dsp.Para
     power = _smooth(power, 2)
     voicing = _smooth(voicing, 1)
     aspiration = _smooth(aspiration, 1)
-    frication = _smooth(frication, 1)
+    frication = _smooth(frication, 2)
 
     # 末尾の無音を追加
     tail = 6

@@ -379,7 +379,7 @@ object Frontend {
         var pw = smooth(power, 2)
         var vc = smooth(voicing, 1)
         var asp = smooth(aspiration, 1)
-        var fr = smooth(frication, 1)
+        var fr = smooth(frication, 2)
 
         // 末尾の無音
         val tail = 6
