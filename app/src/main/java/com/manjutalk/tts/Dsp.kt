@@ -74,16 +74,16 @@ object Dsp {
         // 破裂音
         "k" to ConsonantTarget(55f, vowel("a"), voicing = 0f, closure = 0.85f, frication = 0.35f, fricCenter = 2100f, fricBw = 1400f),
         "g" to ConsonantTarget(50f, vowel("a"), voicing = 0.35f, closure = 0.55f, frication = 0.25f, fricCenter = 1900f, fricBw = 1300f, nasal = 0.25f),
-        "t" to ConsonantTarget(50f, vowel("a"), voicing = 0f, closure = 0.85f, frication = 0.45f, fricCenter = 3800f, fricBw = 2000f),
+        "t" to ConsonantTarget(48f, vowel("a"), voicing = 0f, closure = 0.85f, frication = 0.38f, fricCenter = 3800f, fricBw = 2000f),
         "d" to ConsonantTarget(45f, vowel("a"), voicing = 0.30f, closure = 0.55f, frication = 0.30f, fricCenter = 3300f, fricBw = 1800f, nasal = 0.25f),
         "p" to ConsonantTarget(55f, vowel("a"), voicing = 0f, closure = 0.90f, frication = 0.30f, fricCenter = 1500f, fricBw = 1200f),
         "b" to ConsonantTarget(45f, vowel("a"), voicing = 0.30f, closure = 0.60f, frication = 0.22f, fricCenter = 1300f, fricBw = 1100f, nasal = 0.22f),
         // 破擦音
-        "c" to ConsonantTarget(70f, vowel("i"), voicing = 0f, closure = 0.60f, frication = 0.85f, fricCenter = 3600f, fricBw = 1900f),
+        "c" to ConsonantTarget(62f, vowel("i"), voicing = 0f, closure = 0.55f, frication = 0.62f, fricCenter = 3400f, fricBw = 1900f),
         "j" to ConsonantTarget(60f, vowel("i"), voicing = 0.30f, closure = 0.45f, frication = 0.55f, fricCenter = 3000f, fricBw = 1700f),
         "z" to ConsonantTarget(65f, vowel("u"), voicing = 0.35f, frication = 0.60f, fricCenter = 4200f, fricBw = 2200f),
         // 摩擦音
-        "s" to ConsonantTarget(80f, vowel("i"), voicing = 0f, frication = 1.00f, fricCenter = 6200f, fricBw = 2600f),
+        "s" to ConsonantTarget(72f, vowel("i"), voicing = 0f, frication = 0.70f, fricCenter = 5800f, fricBw = 2400f),
         "f" to ConsonantTarget(75f, vowel("u"), voicing = 0f, frication = 0.55f, fricCenter = 2600f, fricBw = 2400f),
         "h" to ConsonantTarget(65f, vowel("a"), voicing = 0.10f, aspiration = 0.75f, frication = 0.28f, fricCenter = 1800f, fricBw = 2400f),
         // 鼻音
@@ -225,7 +225,13 @@ object Dsp {
         val rng = java.util.Random(seed)
         val noise = FloatArray(n) { (rng.nextFloat() * 2f - 1f) }
         val fricGain = FloatArray(n) { frication[it] * power[it] }
-        val fric = applyNoiseFilter(noise, fricGain, fricCenter, fricBw, power, sr, hop)
+        // 摩擦音は母音より小さめに（targetRms / maxGain で持ち上げを制限）。
+        // 立ち上がり/立ち下がりを滑らかにしないと、オン/オフの段差が
+        // クリック（「プスッ」）として聞こえる。
+        val fricEnv = smoothFrames(frication, 3)
+        val fricGain2 = FloatArray(n) { fricEnv[it] * power[it] }
+        val fric = applyNoiseFilter(noise, fricGain2, fricCenter, fricBw, power, sr, hop,
+            targetRms = 0.10f, maxGain = 0.75f)
 
         // ---- 息成分（有声源の振幅変調。周期性を壊さない）
         applyBreathModulation(voiced, aspiration, voicing, sr, rng)
@@ -379,7 +385,7 @@ object Dsp {
     /** 時間変化バンドパスでノイズを整形（各フレームで RMS を揃える）。 */
     private fun applyNoiseFilter(
         noise: FloatArray, gain: FloatArray, center: FloatArray, bw: FloatArray,
-        power: FloatArray, sr: Int, hop: Int, targetRms: Float = 0.16f,
+        power: FloatArray, sr: Int, hop: Int, targetRms: Float = 0.16f, maxGain: Float = 1f,
     ): FloatArray {
         val n = noise.size
         val win = nextPow2(4 * hop)
@@ -419,7 +425,8 @@ object Dsp {
                 var e = 0f
                 for (k in 0 until win) e += y[k] * y[k]
                 val rms = kotlin.math.sqrt(e / win) + 1e-9f
-                val gg = (targetRms / rms) * g
+                // 正規化で音量を持ち上げすぎると母音より子音が大きくなる
+                val gg = (targetRms / rms) * minOf(g, maxGain)
                 for (k in 0 until win) y[k] = y[k] * gg
             } else {
                 java.util.Arrays.fill(y, 0f)
@@ -466,6 +473,19 @@ object Dsp {
             val b = (breath[i] * voicing[i]).coerceIn(0f, 1.5f)
             y[i] = y[i] * (1f + 0.35f * b * mod).coerceIn(0.2f, 1.8f)
         }
+    }
+
+    /** フレーム列の移動平均（エンベロープの段差＝クリック防止）。 */
+    private fun smoothFrames(x: FloatArray, n: Int): FloatArray {
+        if (n <= 0 || x.size < 3) return x
+        val out = FloatArray(x.size)
+        val denom = (2 * n + 1).toFloat()
+        for (i in x.indices) {
+            var sum = 0f
+            for (k in -n..n) sum += x[(i + k).coerceIn(0, x.size - 1)]
+            out[i] = sum / denom
+        }
+        return out
     }
 
     private fun smooth3(x: FloatArray): FloatArray {

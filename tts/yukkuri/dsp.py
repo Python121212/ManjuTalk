@@ -74,7 +74,7 @@ CONSONANTS: dict[str, tuple[float, FormantTarget]] = {
             fric_center=2100, fric_bw=1400),
     "g": _C(50, formants=VOWEL_FORMANTS["a"], voicing=0.35, closure=0.55, frication=0.25,
             fric_center=1900, fric_bw=1300, nasal=0.25),
-    "t": _C(50, formants=VOWEL_FORMANTS["a"], voicing=0.0, closure=0.85, frication=0.45,
+    "t": _C(48, formants=VOWEL_FORMANTS["a"], voicing=0.0, closure=0.85, frication=0.38,
             fric_center=3800, fric_bw=2000),
     "d": _C(45, formants=VOWEL_FORMANTS["a"], voicing=0.30, closure=0.55, frication=0.30,
             fric_center=3300, fric_bw=1800, nasal=0.25),
@@ -83,15 +83,15 @@ CONSONANTS: dict[str, tuple[float, FormantTarget]] = {
     "b": _C(45, formants=VOWEL_FORMANTS["a"], voicing=0.30, closure=0.60, frication=0.22,
             fric_center=1300, fric_bw=1100, nasal=0.22),
     # 破擦音
-    "c": _C(70, formants=VOWEL_FORMANTS["i"], voicing=0.0, closure=0.60, frication=0.85,
-            fric_center=3600, fric_bw=1900),
+    "c": _C(62, formants=VOWEL_FORMANTS["i"], voicing=0.0, closure=0.55, frication=0.62,
+            fric_center=3400, fric_bw=1900),
     "j": _C(60, formants=VOWEL_FORMANTS["i"], voicing=0.30, closure=0.45, frication=0.55,
             fric_center=3000, fric_bw=1700),
     "z": _C(65, formants=VOWEL_FORMANTS["u"], voicing=0.35, frication=0.60,
             fric_center=4200, fric_bw=2200),
     # 摩擦音
-    "s": _C(80, formants=VOWEL_FORMANTS["i"], voicing=0.0, frication=1.00,
-            fric_center=6200, fric_bw=2600),
+    "s": _C(72, formants=VOWEL_FORMANTS["i"], voicing=0.0, frication=0.70,
+            fric_center=5800, fric_bw=2400),
     "f": _C(75, formants=VOWEL_FORMANTS["u"], voicing=0.0, frication=0.55,
             fric_center=2600, fric_bw=2400),
     "h": _C(65, formants=VOWEL_FORMANTS["a"], voicing=0.10, aspiration=0.75,
@@ -252,7 +252,12 @@ def synthesize(p: Params, seed: int = 0) -> np.ndarray:
 
     # ---- 摩擦ノイズ（子音）
     noise = rng.standard_normal(n)
-    out_fric = _apply_noise_filter(noise, frication * power, fric_center, fric_bw, sr, hop)
+    # 摩擦音は母音より小さめに。max_gain で「正規化による持ち上げ」を制限する。
+    # さらに立ち上がり/立ち下がりを滑らかにしないと、オン/オフの段差が
+    # クリック（「プスッ」）として聞こえる。
+    fric_env = _smooth_frames(frication, 3)
+    out_fric = _apply_noise_filter(noise, fric_env * power, fric_center, fric_bw, sr, hop,
+                                   target_rms=0.10, max_gain=0.75)
 
     # ---- 息成分（breathiness）
     # ノイズを足すと周期性が壊れて「かすれ声」になるので、
@@ -368,7 +373,8 @@ def _apply_time_varying_filter(x: np.ndarray, p: Params, sr: int, hop: int,
 
 def _apply_noise_filter(noise: np.ndarray, gain: np.ndarray, center: np.ndarray,
                         bw: np.ndarray, sr: int, hop: int,
-                        target_rms: float = 0.16) -> np.ndarray:
+                        target_rms: float = 0.16,
+                        max_gain: float = 1.0) -> np.ndarray:
     """
     時間変化するバンドパスでノイズを整形する。
 
@@ -399,13 +405,24 @@ def _apply_noise_filter(noise: np.ndarray, gain: np.ndarray, center: np.ndarray,
             Sp = np.fft.rfft(seg * window)
             y = np.fft.irfft(Sp * H, n=win)
             rms = np.sqrt((y ** 2).mean()) + 1e-9
-            y = y * (target_rms / rms) * g
+            # 正規化で音量を持ち上げすぎると母音より子音が大きくなる
+            # （＝「プスッ」というノイズ）。g と max_gain で抑える。
+            y = y * (target_rms / rms) * min(g, max_gain)
         else:
             y = np.zeros(win)
         out[start:start + win] += y * window
         norm[start:start + win] += window ** 2
     out = out / np.maximum(norm, 1e-6)
     return out[win:win + n]
+
+
+def _smooth_frames(x: np.ndarray, n: int) -> np.ndarray:
+    """フレーム列を移動平均で滑らかにする（エンベロープの段差＝クリック防止）。"""
+    if n <= 0 or len(x) < 3:
+        return x
+    k = np.ones(2 * n + 1) / (2 * n + 1)
+    pad = np.pad(x, (n, n), mode="edge")
+    return np.convolve(pad, k, mode="valid")[: len(x)]
 
 
 def _breath_modulation(breath: np.ndarray, sr: int, rng) -> np.ndarray:
