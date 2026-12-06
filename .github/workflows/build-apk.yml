@@ -58,29 +58,37 @@ jobs:
           tail -n 120 test-output.txt
           exit $code
 
-      - name: Dump unit test results
-        if: failure()
-        run: |
-          echo "=== test result XML ==="
-          for f in app/build/test-results/testReleaseUnitTest/*.xml; do
-            [ -f "$f" ] || continue
-            grep -o 'testcase name="[^"]*"' "$f" | head -n 30
-            grep -A3 "<failure" "$f" | head -n 60
-          done
-
       - name: Report test failures
         if: failure()
         run: |
-          if grep -q "^e: " test-output.txt 2>/dev/null; then
+          set +e
+          if [ -f test-output.txt ] && grep -q "^e: " test-output.txt; then
             echo "::error::Kotlin compile error:"
             grep "^e: " test-output.txt | head -n 30 | while IFS= read -r line; do
               echo "::error::$line"
             done
           fi
-          echo "::error::Unit tests failed. Summary:"
-          grep -E "^e: |FAILED|AssertionError|expected:|Exception|error:" test-output.txt | head -n 40 | while IFS= read -r line; do
-            echo "::error::$line"
+          if [ -f test-output.txt ] && grep -q "DIAG" test-output.txt; then
+            grep "DIAG" test-output.txt | head -n 20 | while IFS= read -r line; do
+              echo "::error::${line#*DIAG }"
+            done
+          fi
+          for f in app/build/test-results/testReleaseUnitTest/*.xml; do
+            [ -f "$f" ] || continue
+            python3 -c "
+import sys, xml.etree.ElementTree as ET
+try:
+    root = ET.parse(sys.argv[1]).getroot()
+except Exception:
+    sys.exit(0)
+for tc in root.iter('testcase'):
+    for fail in tc.findall('failure'):
+        msg = (fail.get('message') or '').strip().splitlines()
+        head = msg[0] if msg else 'assertion failed'
+        print('::error::%s: %s' % (tc.get('name'), head[:300]))
+" "$f" || true
           done
+          echo "::error::Unit tests failed."
 
       - name: Build release APK
         run: |
