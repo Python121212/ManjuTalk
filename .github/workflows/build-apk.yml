@@ -58,6 +58,16 @@ jobs:
           tail -n 120 test-output.txt
           exit $code
 
+      - name: Dump unit test results
+        if: failure()
+        run: |
+          echo "=== test result XML ==="
+          for f in app/build/test-results/testReleaseUnitTest/*.xml; do
+            [ -f "$f" ] || continue
+            grep -o 'testcase name="[^"]*"' "$f" | head -n 30
+            grep -A3 "<failure" "$f" | head -n 60
+          done
+
       - name: Report test failures
         if: failure()
         run: |
