@@ -73,20 +73,9 @@ jobs:
               echo "::error::${line#*DIAG }"
             done
           fi
-          for f in app/build/test-results/testReleaseUnitTest/*.xml; do
-            [ -f "$f" ] || continue
-            python3 -c "
-import sys, xml.etree.ElementTree as ET
-try:
-    root = ET.parse(sys.argv[1]).getroot()
-except Exception:
-    sys.exit(0)
-for tc in root.iter('testcase'):
-    for fail in tc.findall('failure'):
-        msg = (fail.get('message') or '').strip().splitlines()
-        head = msg[0] if msg else 'assertion failed'
-        print('::error::%s: %s' % (tc.get('name'), head[:300]))
-" "$f" || true
+          echo "::error::--- failed tests ---"
+          grep -B1 -A6 "FAILED" test-output.txt | head -n 60 | while IFS= read -r line; do
+            echo "::error::$line"
           done
           echo "::error::Unit tests failed."
 
