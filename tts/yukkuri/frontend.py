@@ -445,20 +445,28 @@ def _phrase_f0_semitones(ph: PhraseInfo, idx: int, rel: float, st: dict) -> floa
     文末が疑問形なら上げる。
     """
     rng = st["range"]
-    decl = -0.9 * rel            # 時間と共に自然に下がる
+    # 文末の自然な下がり（declination）。-0.9 半音では平坦に聞こえ、
+    # 文末が「言い切った」感じにならない。日本語は文末で 3〜5 半音下がる。
+    decl = -3.4 * (rel ** 1.3)
     if ph.accent >= 0:
         if idx <= ph.accent:
-            # 頭高：語頭から高く、中高：上昇してから核
+            # アクセント核まで高い。語頭だけ極端に高くすると
+            # 「ゆ」だけ 260Hz に跳ねて次のモーラで急落し、不自然に
+            # 聞こえる（実測でそうなっていた）。なだらかに上がる。
             if idx == ph.start and ph.accent > ph.start:
-                base = 1.4
+                base = 1.8
             else:
-                base = 2.4
+                base = 2.0
+            # 語頭から核へ向けてゆるく上がる
+            if ph.accent > ph.start:
+                base += 0.6 * (idx - ph.start) / (ph.accent - ph.start)
             pitch = base * rng
         else:
-            pitch = -1.1 * rng
+            pitch = -1.6 * rng
     else:
-        # 平板：ゆるく高いまま
-        pitch = 1.1 * rng
+        # 平板：ゆるく高いまま。ただし文末へ向けて自然に下げる
+        # （一定のままだと語尾が宙に浮いて聞こえる）。
+        pitch = (1.1 - 0.9 * rel) * rng
 
     # 文末処理
     if ph.question:

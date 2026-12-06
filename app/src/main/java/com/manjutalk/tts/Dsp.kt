@@ -342,10 +342,17 @@ object Dsp {
         for (i in 1 until n) dg[i] = g[i] - g[i - 1]
         // プリエンファシス（軽い高域強調）。Rosenberg 波形は低域に
         // 寄りすぎており、そのままだと 500Hz 未満が 82% を占めて
+<<<<<<< HEAD
+        // 「い・う」がこもる。0.92 で母音の差が聞き取れるレベルになる。
+        val y = FloatArray(n)
+        y[0] = dg[0]
+        for (i in 1 until n) y[i] = dg[i] - 0.92f * dg[i - 1]
+=======
         // 「い・う」がこもる。0.7 で 69% になり尖り度は保たれる。
         val y = FloatArray(n)
         y[0] = dg[0]
         for (i in 1 until n) y[i] = dg[i] - 0.7f * dg[i - 1]
+>>>>>>> origin/main
         var pk = 0f
         for (v in y) pk = maxOf(pk, kotlin.math.abs(v))
         if (pk > 1e-12f) for (i in y.indices) y[i] = y[i] / pk
