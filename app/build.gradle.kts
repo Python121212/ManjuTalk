@@ -17,24 +17,26 @@ android {
     }
 
     // リリース署名（GitHub Secrets が設定されている場合のみ実キーストアを使用）
-    // 未設定の場合はデバッグ署名にフォールバックしてビルドを継続する
+    val hasReleaseKey = !(System.getenv("KEYSTORE_BASE64") ?: "").isBlank()
     signingConfigs {
-        create("release") {
-            val keystoreBase64 = System.getenv("KEYSTORE_BASE64") ?: ""
-            if (keystoreBase64.isNotBlank()) {
+        if (hasReleaseKey) {
+            create("release") {
                 storeFile = file("release.keystore")
                 storePassword = System.getenv("KEYSTORE_PASSWORD")
                 keyAlias = System.getenv("KEY_ALIAS")
                 keyPassword = System.getenv("KEY_PASSWORD")
-            } else {
-                initWith(signingConfigs.getByName("debug"))
             }
         }
     }
 
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("release")
+            // Secrets 未設定時はデバッグ署名を直接使用（initWith だとキーストア未生成で検証失敗するため）
+            signingConfig = if (hasReleaseKey) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             isMinifyEnabled = false
             isShrinkResources = false
         }
