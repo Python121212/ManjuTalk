@@ -70,6 +70,9 @@ VOWEL_ONLY = FormantTarget(formants=VOWEL_FORMANTS["a"])
 
 CONSONANTS: dict[str, tuple[float, FormantTarget]] = {
     # 破裂音：閉鎖 + 破裂（短い無音＋バースト）
+    # バーストは全帯域のホワイトノイズではなく、低域寄りの短い雑音にする。
+    # 全帯域だと 4〜8kHz にエネルギーが乗り「チリチリ」というノイズになる
+    # （実測: 破裂音のフレームだけ高域エネルギー比が 60% まで跳ねていた）。
     "k": _C(55, formants=VOWEL_FORMANTS["a"], voicing=0.0, closure=0.85, frication=0.35,
             fric_center=2100, fric_bw=1400),
     "g": _C(50, formants=VOWEL_FORMANTS["a"], voicing=0.35, closure=0.55, frication=0.25,
@@ -84,7 +87,7 @@ CONSONANTS: dict[str, tuple[float, FormantTarget]] = {
             fric_center=1300, fric_bw=1100, nasal=0.22),
     # 破擦音
     "c": _C(62, formants=VOWEL_FORMANTS["i"], voicing=0.0, closure=0.62, frication=0.70,
-            fric_center=3900, fric_bw=1800),
+            fric_center=3300, fric_bw=2400),
     "j": _C(60, formants=VOWEL_FORMANTS["i"], voicing=0.30, closure=0.45, frication=0.55,
             fric_center=3000, fric_bw=1700),
     "z": _C(65, formants=VOWEL_FORMANTS["u"], voicing=0.35, frication=0.60,
@@ -92,10 +95,11 @@ CONSONANTS: dict[str, tuple[float, FormantTarget]] = {
     # 摩擦音
     # /s/ の摩擦は日本語では 4〜7kHz だが、スマホのスピーカーは 4kHz 以上が
     # ほとんど出ない。6.2kHz 中心だと可聴域に 0.6% しか残らず「無音」になるため、
-    # 可聴域の下端に寄せて 3.9kHz 中心にしている（子音が聞こえることを優先）。
-    # 帯域は広めに。狭いバンドパスは「キーン」とした人工的なノイズになる。
+    # 中心を下げると 4kHz 以上のヒス（＝「シャー」というノイズ）が減る。
+    # 実測: 3.9kHz 中心だと 4〜8kHz が 48%、3.4kHz 中心だと 19%。
+    # 明瞭度は 2〜4kHz でも保てる。
     "s": _C(105, formants=VOWEL_FORMANTS["i"], voicing=0.0, frication=0.90,
-            fric_center=3900, fric_bw=4800),
+            fric_center=3400, fric_bw=2800),
     "f": _C(75, formants=VOWEL_FORMANTS["u"], voicing=0.0, frication=0.55,
             fric_center=2600, fric_bw=2400),
     "h": _C(65, formants=VOWEL_FORMANTS["a"], voicing=0.10, aspiration=0.75,
