@@ -25,6 +25,16 @@ GitHub Actions でリリース署名付き APK を自動ビルドし、GitHub Re
 リポジトリには署名用キーストア一式が **`signing/` に作成済み**です
 （`.gitignore` 済み・コミットされません）。設定値は `signing/SECRETS.md` にまとめてあります。
 
+### コマンド 1 行で設定する場合
+
+```bash
+bash signing/SETUP-SIGNING.sh
+```
+
+5 つの Secrets を登録し、リリース署名ビルドをそのまま開始します。
+
+### 手動で設定する場合
+
 1. `signing/SECRETS.md` を開く
 2. GitHub リポジトリの **Settings → Secrets and variables → Actions → New repository secret**
    で以下の 5 つを登録
