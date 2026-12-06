@@ -103,23 +103,3 @@ python3 -m tts.tests.test_engine
 | `app/src/main/java/com/manjutalk/tts/` | エンジン本体（TextParser / Frontend / Dsp / Player） |
 | `app/src/main/java/com/manjutalk/MainActivity.kt` | 操作画面 |
 | `app/src/test/java/com/manjutalk/tts/YukkuriTtsTest.kt` | Python 版と数値一致を検証する単体テスト |
-
-### Windows 版（EXE）
-
-同じエンジンを単体 EXE にしたものです（Python のインストール不要・オフライン動作）。
-
-| ファイル | 内容 |
-|---|---|
-| `ManjuTalk.exe` | ダブルクリックで起動する GUI アプリ |
-| `scripts/manjutalk_entry.py` | エントリポイント（GUI / CLI 両対応） |
-| `scripts/manjutalk.spec` | PyInstaller の設定 |
-| `.github/workflows/build-exe.yml` | Windows ランナーで EXE をビルド |
-
-コマンドラインからも使えます。
-
-```bat
-ManjuTalk.exe "こんにちは、ゆっくりしていってね。" --out hello.wav
-ManjuTalk.exe "[喜:0.9]やったー！[/喜]" --voice marisa -o joy.wav
-```
-
-配布物は `ManjuTalk-Windows.zip`（EXE + 使い方）として、APK と同じ GitHub Release に添付されます。

@@ -127,34 +127,12 @@ jobs:
           name: ManjuTalk-release-apk
           path: app/build/outputs/apk/release/*.apk
 
-      # Windows 版 EXE も同じリリースに添付する。
-      # build-exe.yml が作った最新の成果物を取ってくる（失敗しても APK は出す）。
-      - name: Download Windows EXE (best effort)
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          mkdir -p exe
-          # build-exe.yml の最新の成功 run から成果物を取る
-          RID=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow build-exe.yml \
-                  --status success --limit 1 --json databaseId --jq '.[0].databaseId')
-          echo "exe run: $RID"
-          if [ -n "$RID" ]; then
-            gh run download "$RID" --repo "$GITHUB_REPOSITORY" -n ManjuTalk-Windows -D exe
-          fi
-          ls -la exe || true
-
-      - name: Show release files
-        run: ls -la app/build/outputs/apk/release/ exe/ 2>/dev/null || true
-
-      - name: Create Release and upload APK (+EXE)
+      - name: Create Release and upload APK
         uses: softprops/action-gh-release@v2
         with:
-          files: |
-            app/build/outputs/apk/release/*.apk
-            exe/ManjuTalk-Windows.zip
+          files: app/build/outputs/apk/release/*.apk
           generate_release_notes: true
-          fail_on_unmatched_files: false
+          fail_on_unmatched_files: true
           tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('build-{0}-{1}', github.run_number, github.run_attempt) }}
           name: ${{ github.ref_type == 'tag' && github.ref_name || format('Build {0}', github.run_number) }}
         env:

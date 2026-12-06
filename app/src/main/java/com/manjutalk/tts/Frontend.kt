@@ -186,6 +186,7 @@ object Frontend {
         val tilt: Float,
         val fscale: Float,
         val formants: List<Dsp.Formant>,
+        val vowel: String? = null,
     )
 
     private fun planFrames(moras: List<Mora>, utt: Utterance, vp: VoiceProfile): List<Plan> {
@@ -275,7 +276,7 @@ object Frontend {
                         }
                         val asp = tgt.aspiration * (0.4f + 0.6f * frac)
                         val p = (1f - cl) * (if (vo > 0f) vo else 0f) * pw
-                        plans.add(Plan(0, 1, f0v, maxOf(0.12f * pw, p), vo, asp, fr,
+                        plans.add(Plan(0, 1, f0v, maxOf(0.35f * pw, p), vo, asp, fr,
                             tgt.fricCenter, maxOf(400f, tgt.fricBw), tgt.nasal, tiltV, fsc, cf))
                     }
                     vdur = maxOf(0.02, dur - cdur)
@@ -283,20 +284,36 @@ object Frontend {
 
                 val nv = maxOf(1, framesOf(vdur))
                 val breath = blendStyle(m.emotion, m.strength).breath
+                // 直前の母音からフォルマントを移行させる（固定だと機械的に
+                // 聞こえ、母音の切り替わりでフィルタが急変してノイズになる）
+                val prevF = lastVowelFormants(plans)
                 for (k in 0 until nv) {
                     val frac = k.toFloat() / maxOf(1, nv - 1)
-                    // 立ち上がり・減衰は滑らかに（急峻だとクリック＝歯擦音に聞こえる）
-                    var env = minOf(1f, 0.30f + 0.70f * (frac / 0.30f)) *
-                        minOf(1f, 0.55f + 0.45f * ((1f - frac) / 0.25f))
-                    env = env.coerceIn(0.55f, 1f)
+                    // 立ち上がり・減衰は滑らかに（急峻だとクリック＝歯擦音に聞こえる）。
+                    // ただし下限を持ち上げないとモーラ間で音量が振れて機械的に聞こえる。
+                    var env = minOf(1f, 0.55f + 0.45f * (frac / 0.18f)) *
+                        minOf(1f, 0.68f + 0.32f * ((1f - frac) / 0.20f))
+                    env = env.coerceIn(0.62f, 1f)
+                    val tgtF = if (prevF != null) {
+                        blendFormants(prevF, vowelF, minOf(1f, frac / 0.45f))
+                    } else vowelF
                     plans.add(Plan(0, 1, f0v, pw * env, 1f, 0.02f + 0.5f * breath, 0f, 0f, 0f, 0f,
-                        tiltV, fsc, vowelF))
+                        tiltV, fsc, tgtF, vow))
                 }
             }
         }
         var idx = 0
         for (p in plans) { p.start = idx; idx += p.frames }
         return plans
+    }
+
+    /** 直近の母音フレームのフォルマント。 */
+    private fun lastVowelFormants(plans: List<Plan>): List<Dsp.Formant>? {
+        for (i in plans.indices.reversed()) {
+            val p = plans[i]
+            if (p.vowel != null && p.formants.isNotEmpty()) return p.formants
+        }
+        return null
     }
 
     private fun blendFormants(a: List<Dsp.Formant>, b: List<Dsp.Formant>, k: Float): List<Dsp.Formant> {
@@ -328,6 +345,55 @@ object Frontend {
     }
 
     /** 有声区間だけを平滑化（ポーズをまたいで 0 に引っ張らない）。 */
+    /**
+     * ビブラート（4〜6Hz のゆれ）とジッター（微小な不規則ゆれ）。
+     *
+     * これが無いと F0 が完全に平坦になり機械的な声になる
+     * （実測で F0 の標準偏差が 0.00Hz だった）。
+     */
+    private fun addVibrato(f0: FloatArray, plans: List<Plan>, vp: VoiceProfile): FloatArray {
+        val out = f0.copyOf()
+        val n = out.size
+        if (n == 0) return out
+        val frameSec = (Dsp.FRAME_MS / 1000f).toDouble()
+        val rng = java.util.Random(1000L)
+
+        // 連続した有声区間を見つける
+        var i = 0
+        while (i < n) {
+            if (out[i] <= 20f) { i++; continue }
+            var j = i
+            while (j < n && out[j] > 20f) j++
+            val len = j - i
+            if (len >= 8) {
+                val knots = FloatArray(len / 6 + 2) { (rng.nextGaussian() * 0.5).toFloat() }
+                // 平滑化
+                for (pass in 0 until 2) {
+                    val k = knots.copyOf()
+                    for (t in knots.indices) {
+                        val a = k[(t - 1).coerceAtLeast(0)]
+                        val b = k[t]
+                        val c = k[(t + 1).coerceAtMost(k.size - 1)]
+                        knots[t] = (a + b + c) / 3f
+                    }
+                }
+                for (k in 0 until len) {
+                    val idx = i + k
+                    val t = idx * frameSec
+                    // 語頭はまっすぐ（立ち上げ 15%〜50%）
+                    val frac = k.toDouble() / len
+                    val ramp = ((frac - 0.15) / 0.35).coerceIn(0.0, 1.0)
+                    val vib = vp.vibratoDepth * ramp * Math.sin(2.0 * Math.PI * vp.vibratoRate * t)
+                    val jit = knots[(k * (knots.size - 1) / len).coerceIn(0, knots.size - 1)] *
+                        0.5 * vp.jitter
+                    out[idx] = (out[idx] * Math.pow(2.0, (vib + jit) / 12.0)).toFloat()
+                }
+            }
+            i = j
+        }
+        return out
+    }
+
     private fun smoothF0(f0: FloatArray): FloatArray {
         val out = f0.copyOf()
         var i = 0
@@ -390,6 +456,8 @@ object Frontend {
         }
 
         var f0s = smoothF0(f0)
+        // ビブラート・ジッターが無いと F0 が完全に平坦で機械的に聞こえる
+        f0s = addVibrato(f0s, plans, vp)
         var pw = smooth(power, 2)
         var vc = smooth(voicing, 1)
         var asp = smooth(aspiration, 1)
