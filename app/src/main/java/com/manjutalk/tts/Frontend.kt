@@ -207,21 +207,21 @@ object Frontend {
                 val pw = st.power
 
                 if (m.isPause) {
-                    val n = maxOf(1, Math.rint(m.pauseSec / frameSec).toInt())
+                    val n = maxOf(1, Math.rint((m.pauseSec / frameSec).toDouble()).toInt())
                     plans.add(Plan(0, n, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, tiltV, fsc,
                         Dsp.VOWEL_FORMANTS.getValue("a")))
                     continue
                 }
 
                 if (m.special == "sokuon") {
-                    val n = maxOf(1, Math.rint(dur / frameSec).toInt())
+                    val n = maxOf(1, Math.rint((dur / frameSec).toDouble()).toInt())
                     plans.add(Plan(0, n, f0v * 0.98f, 0.05f * pw, 0.05f, 0f, 0f, 0f, 0f, 0f,
                         tiltV, fsc, Dsp.HATSUON_FORMANTS))
                     continue
                 }
 
                 if (m.special == "hatsuon") {
-                    val n = maxOf(1, Math.rint(dur / frameSec).toInt())
+                    val n = maxOf(1, Math.rint((dur / frameSec).toDouble()).toInt())
                     plans.add(Plan(0, n, f0v, 0.75f * pw, 0.70f, 0.05f, 0f, 0f, 0f, 0.65f,
                         tiltV + 0.15f, fsc, Dsp.HATSUON_FORMANTS))
                     continue
@@ -235,7 +235,7 @@ object Frontend {
                 val tgt = Dsp.CONSONANTS[cons]
                 if (cons.isNotEmpty() && tgt != null) {
                     val cdur = minOf(tgt.durMs / 1000f, dur * 0.65f)
-                    val n = maxOf(1, Math.rint(cdur / frameSec).toInt())
+                    val n = maxOf(1, Math.rint((cdur / frameSec).toDouble()).toInt())
                     val cf = blendFormants(tgt.formants, vowelF, 0.35f)
                     for (k in 0 until n) {
                         val frac = k.toFloat() / maxOf(1, n - 1)
@@ -251,7 +251,7 @@ object Frontend {
                     vdur = maxOf(0.02f, dur - cdur)
                 }
 
-                val nv = maxOf(1, Math.rint(vdur / frameSec).toInt())
+                val nv = maxOf(1, Math.rint((vdur / frameSec).toDouble()).toInt())
                 val breath = blendStyle(m.emotion, m.strength).breath
                 for (k in 0 until nv) {
                     val frac = k.toFloat() / maxOf(1, nv - 1)
