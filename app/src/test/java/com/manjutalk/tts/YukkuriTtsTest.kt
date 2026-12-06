@@ -214,7 +214,7 @@ class YukkuriTtsTest {
      */
     @Test
     fun goldenMatchesPython() {
-        // hello: Python 版 F0 平均 223.43Hz / 373 フレーム
+        // hello: Python 版 F0 平均 223.64Hz / 373 フレーム
         val p = Frontend.textToParams(
             text = "こんにちは、ゆっくりしていってね。",
             voice = "reimu", speed = 1.0f, sr = 22050,
@@ -225,8 +225,8 @@ class YukkuriTtsTest {
         var count = 0
         for (v in p.f0) if (v > 0f) { sum += v; count++ }
         val mean = sum / count
-        report("hello frames=%d f0mean=%.2f (python 373 / 223.43)".format(p.frameCount, mean))
-        assertTrue("F0 平均が Python 版と近い: $mean", abs(mean - 223.43) < 12.0)
+        report("hello frames=%d f0mean=%.2f (python 373 / 223.64)".format(p.frameCount, mean))
+        assertTrue("F0 平均が Python 版と近い: $mean", abs(mean - 223.64) < 12.0)
 
         // marisa + 遅め + 音程 -2 半音
         val pm = Frontend.textToParams(
@@ -239,8 +239,8 @@ class YukkuriTtsTest {
         var cm = 0
         for (v in pm.f0) if (v > 0f) { sm += v; cm++ }
         val meanM = sm / cm
-        report("marisa frames=%d f0mean=%.2f (python 315 / 130.18)".format(pm.frameCount, meanM))
-        assertTrue("まりさの F0 平均: kotlin=$meanM python=130.18", abs(meanM - 130.18) < 12.0)
+        report("marisa frames=%d f0mean=%.2f (python 315 / 130.36)".format(pm.frameCount, meanM))
+        assertTrue("まりさの F0 平均: kotlin=$meanM python=130.36", abs(meanM - 130.36) < 12.0)
     }
 
     @Test

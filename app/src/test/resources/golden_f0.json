@@ -7,9 +7,9 @@
     "pitch": 0.0,
     "frames": 373,
     "duration_s": 1.865,
-    "f0_mean": 223.43,
-    "f0_min": 202.11,
-    "f0_max": 261.76,
+    "f0_mean": 223.64,
+    "f0_min": 200.96,
+    "f0_max": 263.53,
     "mora_count": 15
   },
   {
@@ -20,9 +20,9 @@
     "pitch": 0.0,
     "frames": 103,
     "duration_s": 0.515,
-    "f0_mean": 237.09,
-    "f0_min": 216.66,
-    "f0_max": 291.9,
+    "f0_mean": 237.34,
+    "f0_min": 214.84,
+    "f0_max": 293.92,
     "mora_count": 3
   },
   {
@@ -33,9 +33,9 @@
     "pitch": -2.0,
     "frames": 315,
     "duration_s": 1.575,
-    "f0_mean": 130.18,
-    "f0_min": 123.29,
-    "f0_max": 159.67,
+    "f0_mean": 130.36,
+    "f0_min": 122.65,
+    "f0_max": 161.08,
     "mora_count": 10
   }
 ]

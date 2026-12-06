@@ -180,7 +180,7 @@ def _cons_dur(cons: str, speed: float, style_rate: float) -> float:
 _MORA_CAP = 0.20
 
 
-def build_params(utt: Utterance, *, sr: int = 22050, text: str = "") -> dsp.Params:
+def build_params(utt: Utterance, *, sr: int = 22050, text: str = "", seed: int = 0) -> dsp.Params:
     """Utterance から合成パラメータを作る。"""
     voice_name = VOICE_ALIASES.get(utt.voice, utt.voice)
     vp = VOICES.get(voice_name, VOICES["reimu"])
@@ -234,6 +234,9 @@ def build_params(utt: Utterance, *, sr: int = 22050, text: str = "") -> dsp.Para
 
     # ---- 有声フレームの F0 をなめらかに（ポーズをまたがない）
     f0 = _smooth_f0(f0)
+
+    # ---- ビブラート・ジッター（これが無いと F0 が完全に平坦で機械的に聞こえる）
+    f0 = _add_vibrato(f0, vp, style_vib=_mean_vib(plans, total_frames), sr=sr, seed=seed)
     power = _smooth(power, 2)
     voicing = _smooth(voicing, 1)
     aspiration = _smooth(aspiration, 1)
@@ -351,7 +354,9 @@ def _plan_frames(moras: list[Mora], utt: Utterance, vp: VoiceProfile,
                     asp = tgt.aspiration * (0.4 + 0.6 * frac)
                     p = (1.0 - cl) * (vo if vo > 0 else 0.0) * pw
                     plans.append(dict(start=0, frames=1, f0=f0v,
-                                      power=max(0.12 * pw, p),
+                                      # 無声子音の下限。0.12 だと母音の 1/6 の音量になり
+                                      # 「こもった機械音」になる（k/h/t/s が 0.15 対 母音 0.89）。
+                                      power=max(0.35 * pw, p),
                                       voicing=vo, aspiration=asp,
                                       frication=fr,
                                       fric_center=tgt.fric_center,
@@ -365,18 +370,25 @@ def _plan_frames(moras: list[Mora], utt: Utterance, vp: VoiceProfile,
                 vdur = dur
 
             nv = frames_of(vdur)
+            # 直前の母音から移行する（フォルマントが固定のままだと機械的に聞こえ、
+            # 母音の切り替わりで STFT フィルタが急変してノイズになる）
+            prev_f = _last_vowel_formants(plans)
             for k in range(nv):
                 frac = k / max(1, nv - 1)
+                # 最初の 45% で前の母音 → 現在の母音へ
+                tgt_f = _blend_formants(prev_f, vowel_f, min(1.0, frac / 0.45)) if prev_f else vowel_f
                 # 母音の立ち上がり・減衰（AquesTalk はここが明瞭さの鍵）
-                # 立ち上がり・減衰は滑らかに（急峻だとクリック＝歯擦音に聞こえる）
-                env = min(1.0, 0.30 + 0.70 * (frac / 0.30)) * min(1.0, 0.55 + 0.45 * ((1.0 - frac) / 0.25))
-                env = max(0.55, min(1.0, env))
+                # 立ち上がり・減衰は滑らかに（急峻だとクリック＝歯擦音に聞こえる）。
+                # ただし下限を持ち上げないと、モーラ間で音量が 36% も振れて
+                # 「機械的」に聞こえる（自然な日本語は 10〜15%）。
+                env = min(1.0, 0.55 + 0.45 * (frac / 0.18)) * min(1.0, 0.68 + 0.32 * ((1.0 - frac) / 0.20))
+                env = max(0.62, min(1.0, env))
                 plans.append(dict(start=0, frames=1, f0=f0v,
                                   power=pw * env,
                                   voicing=1.0, aspiration=0.02 + 0.5 * _blend_style(m.emotion, m.strength)["breath"],
                                   frication=0.0, fric_center=0.0, fric_bw=0.0,
                                   nasal=0.0, tilt=tilt_v, fscale=fsc,
-                                  vowel=vow, formants=vowel_f))
+                                  vowel=vow, formants=tgt_f))
 
     # 連番を振る
     idx = 0
@@ -384,6 +396,14 @@ def _plan_frames(moras: list[Mora], utt: Utterance, vp: VoiceProfile,
         p["start"] = idx
         idx += p["frames"]
     return plans
+
+
+def _last_vowel_formants(plans: list[dict]):
+    """直近の母音フレームのフォルマント（無ければ None）。"""
+    for plan in reversed(plans):
+        if plan.get("vowel") and plan.get("formants"):
+            return plan["formants"]
+    return None
 
 
 def _blend_formants(a, b, k: float):
@@ -437,6 +457,63 @@ def _smooth(x: np.ndarray, n: int) -> np.ndarray:
     return np.convolve(pad, k, mode="valid")[: len(x)]
 
 
+def _mean_vib(plans: list[dict], total_frames: int) -> np.ndarray:
+    """フレームごとのビブラート倍率（感情スタイル vib）。"""
+    out = np.ones(max(1, total_frames))
+    for plan in plans:
+        s0, n = plan["start"], plan["frames"]
+        for k in range(n):
+            idx = s0 + k
+            if 0 <= idx < len(out):
+                out[idx] = plan.get("vib", 1.0)
+    return out
+
+
+def _add_vibrato(f0: np.ndarray, vp: VoiceProfile, style_vib: np.ndarray,
+                 sr: int, seed: int = 0) -> np.ndarray:
+    """
+    ビブラート（周期 4〜6Hz のゆれ）とジッター（微小な不規則ゆれ）を足す。
+
+    これが無いと F0 が完全に平坦になり、機械的な声に聞こえる
+    （実測で F0 の標準偏差が 0.00Hz だった）。
+    有声区間だけに掛け、無音（f0=0）は動かさない。
+    """
+    out = f0.copy()
+    n = len(out)
+    if n == 0:
+        return out
+
+    frame_sec = dsp.FRAME_MS / 1000.0
+    t = np.arange(n) * frame_sec
+    voiced = out > 20.0
+    if not voiced.any():
+        return out
+
+    # 連続した有声区間ごとに処理（区間の長さでビブラートを立ち上げる）
+    idx = np.where(voiced)[0]
+    splits = np.where(np.diff(idx) > 1)[0]
+    groups = np.split(idx, splits + 1)
+    rng = np.random.default_rng(1000 + seed)
+
+    for g in groups:
+        if len(g) < 8:
+            continue
+        seg = out[g]
+        # ビブラート：区間内で 0→1 に立ち上げ（語頭はまっすぐ）
+        ramp = np.clip((np.arange(len(g)) / max(1, len(g)) - 0.15) / 0.35, 0.0, 1.0)
+        phase = 2.0 * np.pi * vp.vibrato_rate * t[g]
+        vib = vp.vibrato_depth * style_vib[g[0]] * ramp * np.sin(phase)
+        # ジッター：ゆっくりした不規則ゆれ（±jitter 半音）
+        knots = rng.standard_normal(len(g) // 6 + 2)
+        knots = np.convolve(knots, np.ones(3) / 3.0, mode="same")
+        jit = np.interp(np.linspace(0, len(knots) - 1, len(g)),
+                        np.arange(len(knots)), knots)
+        jit = jit / (np.std(jit) + 1e-9) * vp.jitter * 0.5
+
+        out[g] = seg * (2.0 ** ((vib + jit) / 12.0))
+    return out
+
+
 def _smooth_f0(f0: np.ndarray) -> np.ndarray:
     """有声区間だけを滑らかにする（ポーズをまたいで 0 に引っ張らない）。"""
     out = f0.copy()
@@ -464,7 +541,7 @@ def _smooth_f0(f0: np.ndarray) -> np.ndarray:
 def text_to_params(text: str, *, voice: str = "reimu", speed: float = 1.0,
                    pitch: float = 0.0, volume: float = 0.0,
                    emotion: str = "normal", strength: float = 0.0,
-                   sr: int = 22050) -> dsp.Params:
+                   sr: int = 22050, seed: int = 0) -> dsp.Params:
     utt = parse(text, voice=voice, speed=speed, pitch_shift=pitch,
                 volume_db=volume, emotion=emotion, strength=strength)
-    return build_params(utt, sr=sr, text=text)
+    return build_params(utt, sr=sr, text=text, seed=seed)

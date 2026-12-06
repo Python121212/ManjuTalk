@@ -327,6 +327,16 @@ def synthesize(p: Params, seed: int = 0) -> np.ndarray:
     if 0 < fade_out < n:
         for i in range(fade_out):
             y[n - 1 - i] = y[n - 1 - i] * (i / fade_out)
+    # 有声部の音量を揃える。フォルマント形状で音量が 4 倍振れると
+    # 「機械的」に聞こえる（自然な日本語は 10〜15% の変動）。
+    # power はサンプル長（この関数内で補間済み）
+    voiced_frames = power > 0.25
+    if np.count_nonzero(voiced_frames) > sr // 50:
+        cur = float(np.sqrt((y[voiced_frames] ** 2).mean())) + 1e-9
+        target = 0.16
+        # 揺らぎは残す（完全に一定にすると不自然）
+        y = y * float(np.clip(target / cur, 0.4, 2.5))
+
     # 軽いサチュレーションとハイパスで「ゆっくり」らしい張りを出す
     y = np.tanh(y * 1.4) * 0.85
     y = _highpass(y, sr, 70.0)
