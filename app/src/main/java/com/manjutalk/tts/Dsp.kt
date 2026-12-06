@@ -133,7 +133,9 @@ object Dsp {
         for (fm in formants) {
             val fc = fm.freq * scale
             val bwS = maxOf(40f, fm.bw * maxOf(0.7f, scale))
-            var r = kotlin.math.exp((-Math.PI * bwS / sr).toFloat())
+            // 帯域幅を広げる。狭い共鳴器はスカートが急で、F1 より下
+            // （＝基音）が -30dB まで落ちて「細くこもった」声になる。
+            var r = kotlin.math.exp((-Math.PI * bwS * 3f / sr).toFloat())
             if (r > 0.9995f) r = 0.9995f
             val theta = (2.0 * Math.PI * fc / sr).toFloat()
             val a1 = -2f * r * kotlin.math.cos(theta)
@@ -175,10 +177,18 @@ object Dsp {
         val expo = -dbPerOct / 6.02f
         for (i in 0 until m) {
             val f = freqs[i]
+            // 声帯音源の傾斜。-12dB/oct (ref^2) だと F2 以降が 20〜30dB
+            // 落ち、「い・う」が 99% 500Hz 未満＝こもった声になる。
+            // 指数 0.7 なら F2 が -2dB 前後で残る。
             val ref = maxOf(f, 60f) / 300f
-            val hSrc = 1f / (1f + ref * ref) * Math.pow(ref.toDouble(), expo.toDouble()).toFloat()
+            val hSrc = 1f / (1f + Math.pow(ref.toDouble(), 0.7).toFloat()) *
+                Math.pow(ref.toDouble(), expo.toDouble()).toFloat()
             val rad = maxOf(2f * kotlin.math.sin((Math.PI * f / sr).toFloat() + 1e-6f), 1e-5f)
-            h[i] = h[i] * hSrc * rad
+            // 低域シェルフ：基音（200Hz 付近）を +6dB。
+            // 共鳴器だけだと基音が F1 より 25〜34dB 低く、声が薄い。
+            val lg = Math.log((maxOf(f, 80f) / 200.0)) / Math.log(2.0)
+            val low = Math.exp(-0.5 * lg * lg).toFloat()
+            h[i] = h[i] * hSrc * rad * (1f + 2f * low)
         }
         var mx = 0f
         for (i in 0 until m) if (h[i] > mx) mx = h[i]
@@ -339,9 +349,10 @@ object Dsp {
                 }
             }
         }
-        // 声門波のスペクトル傾斜（-12dB/oct）。生のインパルス列は
-        // ピーク/RMS が 10〜16 あり、クリックの連続＝耳障りなノイズになる。
-        var sm = lowpass(lowpass(lowpass(out, sr, 200f), sr, 200f), sr, 200f)
+        // 声門波のスペクトル傾斜。3 段 (200Hz x3) は急峻すぎて
+        // 99.9% のエネルギーが 500Hz 未満に落ち、「こもった」声になる。
+        // 1 段 500Hz なら 60% で自然な範囲（人間の声は 60〜70%）。
+        var sm = lowpass(out, sr, 500f)
         // ローパスで振幅が 1/57 に落ちる。ノイズ成分と同じ土俵で音量を
         // 比べられるようピーク 1.0 に戻す（戻さないと子音だけ極端に
         // 大きく、母音が消えたように聞こえる）。
