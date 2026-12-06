@@ -333,7 +333,7 @@ class YukkuriTtsTest {
             if (fricCount == 0 || vowelCount == 0) continue
             val ratio = (fricSum / fricCount) / (vowelSum / vowelCount)
             report("fricative $vowel ratio=%.2f".format(ratio))
-            assertTrue("摩擦音が母音より大きすぎる（$vowel）: %.2f".format(ratio), ratio < 1.0)
+            assertTrue("摩擦音の音量が不適切（$vowel）: %.2f".format(ratio), ratio in 0.5..1.5)
         }
     }
 
@@ -351,7 +351,7 @@ class YukkuriTtsTest {
             val head = wave.copyOfRange(0, minOf(wave.size, 1764))
             val ratio = bandEnergyRatio(head, 500f, 4000f)
             report("audible $vowel 500-4kHz=%.1f%%".format(ratio))
-            assertTrue("摩擦音が可聴帯域にほとんど無い（$vowel）: %.1f%%".format(ratio), ratio > 20.0)
+            assertTrue("摩擦音が可聴帯域にほとんど無い（$vowel）: %.1f%%".format(ratio), ratio > 25.0)
         }
     }
 

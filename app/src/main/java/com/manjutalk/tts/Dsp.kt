@@ -493,55 +493,57 @@ object Dsp {
      * [FRIC_RATIO] 倍に揃える。これがないと、フレーム長や窓長の違いで
      * 摩擦音が母音の 2 倍になったり、逆に小さすぎたりする。
      */
+        /**
+     * 摩擦音の音量を揃える。
+     *
+     * 基準は「有声フレームの可聴帯域（500-4000Hz）RMS」。スマホの
+     * スピーカーは 4kHz 以上がほとんど出ないため、全帯域で揃えると
+     * 摩擦音だけ聞こえなくなる。
+     */
     private fun scaleFricative(fric: FloatArray, voiced: FloatArray, gain: FloatArray): FloatArray {
         var peak = 0f
         for (g in gain) if (g > peak) peak = g
-        if (peak <= 0.05f) return fric
+        if (peak <= 0.02f) return fric
 
-        // 可聴帯域（500-4000Hz）で揃える。スマホのスピーカーは 4kHz 以上が
-        // ほとんど出ないので、全帯域で揃えると摩擦音だけ聞こえなくなる。
+        val active = firstActiveSpan(gain, 0.5f * peak) ?: return fric
+        val core = coreSpan(active)
         val fricBand = bandPass(fric, 500.0, 4000.0)
         var num = 0.0
         var den = 0
-        for (i in 0 until minOf(fricBand.size, gain.size)) {
-            if (gain[i] > 0.5f * peak) { num += fricBand[i].toDouble() * fricBand[i]; den++ }
+        for (i in core.indices) {
+            if (core[i]) { num += fricBand[i].toDouble() * fricBand[i]; den++ }
         }
         if (den == 0) return fric
         val cur = Math.sqrt(num / den)
-        if (cur <= 1e-9) return fric
+        if (cur <= 1e-6) return fric
 
-        val voicedRms = rmsOf(bandPass(voiced, 500.0, 4000.0))
-        if (voicedRms <= 1e-9) return fric
+        val ref = rmsOf(bandPass(voiced, 500.0, 4000.0))
+        if (ref <= 1e-6) return fric
 
-        val k = minOf(3.5, FRIC_RATIO * voicedRms / cur).toFloat()
+        val k = (FRIC_RATIO * ref / cur).coerceIn(0.25, 6.0).toFloat()
         return FloatArray(fric.size) { fric[it] * k }
     }
 
-    /** [lo, hi) Hz 帯だけ残した信号。 */
-    private fun bandPass(x: FloatArray, lo: Double, hi: Double): FloatArray {
-        if (x.size < 32) return FloatArray(0)
-        val n = nextPow2(x.size)
-        val padded = FloatArray(n)
-        System.arraycopy(x, 0, padded, 0, x.size)
-        val fullRe = FloatArray(n)
-        val fullIm = FloatArray(n)
-        // fft() は rfft の前半だけを返すので、いったん IQ 形式にコピーする
-        val half = n / 2 + 1
-        val specRe = FloatArray(half)
-        val specIm = FloatArray(half)
-        fft(padded, specRe, specIm)
-        for (k in 0 until half) { fullRe[k] = specRe[k]; fullIm[k] = specIm[k] }
-        for (k in 0 until half) {
-            val f = k.toDouble() * SR_FOR_BAND / n
-            if (f < lo || f >= hi) { fullRe[k] = 0f; fullIm[k] = 0f }
-        }
-        // エルミート対称を復元して IFFT
-        for (k in 1 until n / 2) {
-            fullRe[n - k] = fullRe[k]
-            fullIm[n - k] = -fullIm[k]
-        }
-        ifft(fullRe, fullIm)
-        return FloatArray(x.size) { fullRe[it] }
+    /** 最初に現れる「鳴っている区間」。 */
+    private fun firstActiveSpan(gain: FloatArray, thresh: Float): BooleanArray? {
+        val out = BooleanArray(gain.size)
+        var i = gain.indexOfFirst { it > thresh }
+        if (i < 0) return null
+        var j = i
+        while (j < gain.size && (gain[j] > thresh || (j + 1 < gain.size && gain[j + 1] > thresh))) j++
+        for (k in i until j) out[k] = true
+        return out
+    }
+
+    /** 区間の中央 50%（裾で薄まらないように）。 */
+    private fun coreSpan(active: BooleanArray): BooleanArray {
+        val idx = active.indices.filter { active[it] }
+        if (idx.size <= 8) return active
+        val q1 = idx.size / 4
+        val q3 = idx.size * 3 / 4
+        val out = BooleanArray(active.size)
+        for (k in q1 until q3) out[idx[k]] = true
+        return out
     }
 
     private fun rmsOf(x: FloatArray): Double {
@@ -555,7 +557,7 @@ object Dsp {
     private const val SR_FOR_BAND = 22050.0
 
     /** 摩擦音の音量を母音に対してどこまで許すか（これ以上は「ち」寄りに聞こえる）。 */
-    private const val FRIC_RATIO = 0.85
+    private const val FRIC_RATIO = 0.7
 
     /** フレーム列の移動平均（エンベロープの段差＝クリック防止）。 */
     private fun smoothFrames(x: FloatArray, n: Int): FloatArray {

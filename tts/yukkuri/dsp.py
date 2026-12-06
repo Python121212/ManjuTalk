@@ -221,7 +221,7 @@ class Params:
 
 
 # 摩擦音の音量を母音に対してどこまで許すか（これ以上は「ち」寄りに聞こえる）
-target_fric_ratio = 0.85
+target_fric_ratio = 0.7
 
 
 def synthesize(p: Params, seed: int = 0) -> np.ndarray:
@@ -262,11 +262,19 @@ def synthesize(p: Params, seed: int = 0) -> np.ndarray:
     # 摩擦音は母音より小さめに。max_gain で「正規化による持ち上げ」を制限する。
     # さらに立ち上がり/立ち下がりを滑らかにしないと、オン/オフの段差が
     # クリック（「プスッ」）として聞こえる。
-    fric_env = _smooth_frames(frication, 3)
+    fric_env = _smooth_frames(frication, 3)   # サンプル長（interp 済み）を平滑化
     # g**0.7 で「小さい区間」を持ち上げる。g をそのまま掛けると、
     # エンベロープの裾（g≈0.05）では実質無音になり、摩擦音が短く切れて
     # 「し」が破擦音「ち」のように聞こえる。
-    fric_gain = np.power(np.clip(fric_env * power, 0.0, 1.5), 0.7)
+    # 摩擦区間の中だけで正規化し、母音へ向かう power の立ち上がりを
+    # 使わない（そのまま掛けると摩擦音が母音の音量まで膨らむ）。
+    fric_norm = fric_env / max(1e-6, float(np.max(fric_env)))
+    # fric_env はここではすでにサンプル長（interp 済み）
+    fric_env_s = fric_norm
+    # 摩擦区間の代表パワー（区間内の有音フレームの中央値）。
+    span_mask = fric_norm > 0.15
+    ref_power = float(np.median(power[span_mask])) if span_mask.any() else 0.25
+    fric_gain = np.power(np.clip(fric_norm * ref_power, 0.0, 1.5), 0.7)
     # 中心周波数・帯域も滑らかに（段差があるとバンドが飛んでクリックになる）
     # target_rms は「gain=1 のときの摩擦音の音量」。0.06 程度が母音と同程度になる。
     # 以前 0.075 にしていたが、正規化で 6 倍近く持ち上げられて摩擦音が
@@ -275,19 +283,32 @@ def synthesize(p: Params, seed: int = 0) -> np.ndarray:
                                    _smooth_frames(fric_center, 3),
                                    _smooth_frames(fric_bw, 3),
                                    sr, hop)
-    # 摩擦音の音量を「実際の出力」で揃える。
-    # フレームごとの正規化は窓の重なりで誤差が出て、フレーム長や窓長が
-    # 変わると音量が大きくずれる（Python と Kotlin で差が出ていた）。
-    # 有声部の RMS を基準に、摩擦区間のピークを target_ratio 倍に抑える。
+    # 摩擦音の音量は「gain=1 で合成したときの実測 RMS」を基準に決める。
+    # フレームごとの正規化は窓の重なりで誤差が出て、窓長が変わると音量が
+    # 大きくずれるため、実際に合成した波形から測る。
+    # 可聴帯域（500-4000Hz）で測る：スマホのスピーカーは 4kHz 以上が
+    # ほとんど出ないので、全帯域で揃えると摩擦音だけ聞こえなくなる。
     fric_peak = float(np.max(fric_gain))
-    if fric_peak > 0.05:
-        active = fric_gain > 0.5 * fric_peak
-        # 可聴帯域（500-4000Hz）で揃える。スマホのスピーカーは 4kHz 以上が
-        # ほとんど出ないので、全帯域で揃えると摩擦音だけ聞こえなくなる。
-        cur = _band_rms(out_fric, active, sr, 500.0, 4000.0) + 1e-9
-        voiced_rms = _band_rms(out_voiced, None, sr, 500.0, 4000.0) + 1e-9
-        if cur > 0:
-            out_fric = out_fric * min(3.5, target_fric_ratio * voiced_rms / cur)
+    if fric_peak > 0.02:
+        active = _first_active_span(fric_gain, thresh=0.5 * fric_peak)
+        if active is not None:
+            idx = np.where(active)[0]
+            if len(idx) > 8:
+                q1, q3 = int(len(idx) * 0.25), int(len(idx) * 0.75)
+                core = np.zeros_like(active)
+                core[idx[q1:q3]] = True
+            else:
+                core = active
+            cur = _band_rms(out_fric, core, sr, 500.0, 4000.0) + 1e-9
+            # 基準：有声フレームの可聴帯域 RMS の中央値（母音に依存しない）
+            voiced_mask = (power > 0.3 * max(1e-6, float(np.max(power)))) & (fric_env_s < 0.05)
+            if np.count_nonzero(voiced_mask) > sr // 20:
+                ref = _band_rms(out_voiced, voiced_mask, sr, 500.0, 4000.0) + 1e-9
+            else:
+                ref = _band_rms(out_voiced, None, sr, 500.0, 4000.0) + 1e-9
+            if cur > 1e-6 and ref > 1e-6:
+                # 摩擦音は母音の 0.9 倍まで（人間の /s/ は 0.5〜0.8 倍）
+                out_fric = out_fric * float(np.clip(target_fric_ratio * ref / cur, 0.25, 6.0))
 
     # ---- 息成分（breathiness）
     # ノイズを足すと周期性が壊れて「かすれ声」になるので、
@@ -446,11 +467,28 @@ def _apply_noise_filter(noise: np.ndarray, gain: np.ndarray, center: np.ndarray,
     return out[win:win + n]
 
 
+def _first_active_span(gain: np.ndarray, thresh: float = 0.03):
+    """最初に現れる『摩擦が鳴っている区間』のマスクを返す。"""
+    on = gain > thresh
+    if not on.any():
+        return None
+    i = int(np.argmax(on))
+    j = i
+    n = len(on)
+    while j < n and (on[j] or (j + 1 < n and on[j + 1])):
+        j += 1
+    mask = np.zeros(len(gain), dtype=bool)
+    mask[i:j] = True
+    return mask if mask.any() else None
+
+
 def _band_rms(x: np.ndarray, mask: np.ndarray | None, sr: int, lo: float, hi: float) -> float:
     """x の [lo, hi) Hz 帯の RMS（mask を渡すとその範囲だけ）。"""
     if len(x) < 32:
         return 0.0
     n = len(x)
+    # 窓は掛けない。ハン窓はパワーを半分にするので、RMS の絶対値が
+    # ずれて摩擦音の音量補正が狂う（実測で 6 倍ずれた）。
     X = np.fft.rfft(x)
     fr = np.fft.rfftfreq(n, 1.0 / sr)
     X[(fr < lo) | (fr >= hi)] = 0
