@@ -281,30 +281,39 @@ object Dsp {
      * 「い」のような母音に「シャー」というノイズが乗っていた。
      */
     private fun glottalWave(f0: FloatArray, sr: Int, n: Int): FloatArray {
-        val taps = 25
+        // パルス位置は周期番号から解析的に決める（整数サンプル格子だと
+        // 間隔が 99/100 と揺らぎ、その位相ジッタが全体のノイズになる）。
+        // 25 タップでは窓のサイドローブで倍音間にノイズが残るため 41 タップ。
+        val taps = 41
         val half = taps / 2
+        val cutoff = 0.94
         val out = FloatArray(n)
-        val cutoff = 0.44
         val window = FloatArray(taps) {
             0.42f - 0.5f * kotlin.math.cos((2.0 * Math.PI * it / (taps - 1)).toFloat()) +
                 0.08f * kotlin.math.cos((4.0 * Math.PI * it / (taps - 1)).toFloat())
         }
 
         var phase = 0.0
+        var pulsePos = Double.NaN
         for (i in 0 until n) {
             val step = maxOf(f0[i], 1e-3f) / sr
             phase += step
             if (phase >= 1.0) {
                 phase -= 1.0
-                // サンプル内の端数位置（0..1）
-                val frac = (phase / maxOf(step.toDouble(), 1e-9)).coerceIn(0.0, 1.0)
-                // 窓かけ sinc を加算
+                // 最初のパルスは「折り返しサンプル + 端数」、以降は 1/f0 秒ずつ
+                pulsePos = if (pulsePos.isNaN()) {
+                    i + (phase / maxOf(step.toDouble(), 1e-9)).coerceIn(0.0, 1.0)
+                } else {
+                    pulsePos + sr / maxOf(f0[i], 1e-3f).toDouble()
+                }
+                val ip = kotlin.math.floor(pulsePos).toInt()
+                val frac = pulsePos - ip
                 for (t in 0 until taps) {
                     val x = (t - half) - frac
                     val sincArg = Math.PI * cutoff * x
-                    val sinc = if (kotlin.math.abs(x) < 1e-9) 1.0 else kotlin.math.sin(sincArg).toDouble() / sincArg
+                    val sinc = if (kotlin.math.abs(x) < 1e-9) 1.0 else kotlin.math.sin(sincArg) / sincArg
                     val v = (cutoff * sinc * window[t]).toFloat()
-                    val idx = i + t - half
+                    val idx = ip + t - half
                     if (idx in 0 until n) out[idx] = out[idx] + v
                 }
             }
