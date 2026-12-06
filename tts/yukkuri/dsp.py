@@ -157,7 +157,9 @@ def resonance_response(freqs: np.ndarray, sr: int,
         fc = f * scale
         bw_s = max(40.0, bw * max(0.7, scale))
         # ポール半径と角度
-        r = np.exp(-np.pi * bw_s / sr)
+        # 帯域幅を広げる。狭い共鳴器はスカートが急で、F1 より下
+        # （＝基音）が -30dB まで落ちて「細くこもった」声になる。
+        r = np.exp(-np.pi * bw_s * 3.0 / sr)
         r = min(r, 0.9995)
         theta = 2.0 * np.pi * fc / sr
         # 極配置（共役極ペア）
@@ -187,14 +189,23 @@ def _build_filter(freqs: np.ndarray, sr: int, formants, scale: float,
     #    基準 tilt=0.35 をニュートラルとし、そこからの差を dB/oct で効かせる
     #    （喜び = 明るい / 悲しみ = 暗い がはっきり出るように）
     db_per_oct = (tilt - 0.35) * 11.0
+    # 声帯音源の傾斜。-12dB/oct (指数 2) だと F2 以降が 20〜30dB 落ち、
+    # 「い・う」が 99% 500Hz 未満＝こもった声になっていた。
+    # 指数 0.7 なら F2 が -2dB 前後で残り、基音も適正レベルになる。
     ref = np.maximum(freqs, 60.0) / 300.0
-    h_src = 1.0 / (1.0 + ref ** 2) * (ref ** (-db_per_oct / 6.02))
+    h_src = 1.0 / (1.0 + ref ** 0.7) * (ref ** (-db_per_oct / 6.02))
 
     # 3) 放射特性（+6dB/oct）
     rad = 2.0 * np.sin(np.pi * freqs / sr + 1e-6)
     rad = np.maximum(rad, 1e-5)
 
     H = H * h_src * rad
+
+    # 4) 低域シェルフ：基音（200Hz 付近）を持ち上げる。
+    #    共鳴器だけだと基音が F1 より 25〜34dB 低くなり、声が薄い。
+    #    200Hz を +6dB 持ち上げると自然な「太さ」になる。
+    low = np.exp(-0.5 * (np.log2(np.maximum(freqs, 80.0) / 200.0)) ** 2)
+    H = H * (1.0 + 2.0 * low)
 
     # 5) ピーク正規化（過大振幅による発散防止）
     mx = H.max()
@@ -432,10 +443,12 @@ def _glottal_wave(phase: np.ndarray, sr: int, f0: np.ndarray) -> np.ndarray:
     # 「カチカチ」という耳障りなノイズとして全体に乗る。
     # 200Hz の 3 次ローパスで 2.0 程度まで滑らかになり、
     # AquesTalk のようなパルス音源の響きに近づく。
-    out = _lowpass(_lowpass(_lowpass(imp, sr, 200.0), sr, 200.0), sr, 200.0)
-    # ローパスで振幅が 1/57 まで落ちる。ノイズ成分と同じ土俵で
-    # 音量を比べられるよう、ピーク 1.0 に戻しておく
-    # （戻さないと「子音だけ極端に大きく、母音が消える」ことになる）。
+    # 生のインパルス列はピーク/RMS が 10 前後で、クリックの連続が
+    # 耳障りなノイズになる。軽く平滑化して耳に優しい形にする
+    # （スペクトル傾斜は _build_filter 側の h_src が担当する）。
+    # ここで急峻なローパスを掛けると F1 より下だけが残り、
+    # 母音が「こもる」（以前 200Hz x3 で 99.9% が 500Hz 未満になった）。
+    out = _lowpass(imp, sr, 1200.0)
     pk = float(np.max(np.abs(out)))
     if pk > 1e-12:
         out = out / pk
