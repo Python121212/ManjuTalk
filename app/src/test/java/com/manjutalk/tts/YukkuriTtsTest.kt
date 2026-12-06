@@ -1,0 +1,250 @@
+package com.manjutalk.tts
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.abs
+import kotlin.math.sqrt
+
+/**
+ * Kotlin 移植版エンジンの検証（JVM 上で実行）。
+ * Python 版 tts/tests/test_engine.py と同じ観点をチェックする。
+ */
+class YukkuriTtsTest {
+
+    // ---------------------------------------------------------------- 解析
+    private fun readWave(w: FloatArray, sr: Int): FloatArray = w
+
+    /** 自己相関法での F0 推定（テスト用）。 */
+    private fun estimateF0(w: FloatArray, sr: Int, fmin: Double = 60.0, fmax: Double = 500.0): Double {
+        val win = (sr * 0.03).toInt()
+        val lo = (sr / fmax).toInt()
+        val hi = (sr / fmin).toInt()
+        val values = ArrayList<Double>()
+        var s = win
+        while (s + win < w.size) {
+            val seg = DoubleArray(win)
+            var mean = 0.0
+            for (i in 0 until win) mean += w[s + i]
+            mean /= win
+            for (i in 0 until win) seg[i] = w[s + i] - mean
+            var energy = 0.0
+            for (v in seg) energy += v * v
+            if (energy / win > 1e-4) {
+                var best = 0.0
+                var bestLag = 0
+                for (lag in lo until hi) {
+                    var acc = 0.0
+                    var e1 = 0.0
+                    var e2 = 0.0
+                    for (i in 0 until win - lag) {
+                        acc += seg[i] * seg[i + lag]
+                        e1 += seg[i] * seg[i]
+                        e2 += seg[i + lag] * seg[i + lag]
+                    }
+                    val norm = acc / (sqrt(e1 * e2) + 1e-9)
+                    if (norm > best) { best = norm; bestLag = lag }
+                }
+                if (best > 0.3 && bestLag > 0) values.add(sr.toDouble() / bestLag)
+            }
+            s += win
+        }
+        values.sort()
+        return if (values.isEmpty()) 0.0 else values[values.size / 2]
+    }
+
+    private fun rms(w: FloatArray): Double {
+        var e = 0.0
+        for (v in w) e += v.toDouble() * v
+        return sqrt(e / w.size)
+    }
+
+    private fun centroid(w: FloatArray, sr: Int): Double {
+        // 簡易 DFT（パワースペクトルの重心）
+        val n = minOf(w.size, 4096)
+        var num = 0.0
+        var den = 0.0
+        for (k in 1 until n / 2) {
+            var re = 0.0
+            var im = 0.0
+            val step = 4   // 間引き
+            var i = 0
+            while (i < n) {
+                val ang = -2.0 * Math.PI * k * i / n
+                re += w[i] * Math.cos(ang)
+                im += w[i] * Math.sin(ang)
+                i += step
+            }
+            val mag = sqrt(re * re + im * im)
+            num += mag * (k.toDouble() * sr / n)
+            den += mag
+        }
+        return if (den > 0) num / den else 0.0
+    }
+
+    // ---------------------------------------------------------------- テスト
+    @Test
+    fun parseSplitsMora() {
+        val u = TextParser.parse("こんにちは")
+        val texts = u.moras.filter { !it.isPause }.map { it.text }
+        assertEquals(listOf("こ", "ん", "に", "ち", "は"), texts)
+    }
+
+    @Test
+    fun parseHandlesYoon() {
+        val u = TextParser.parse("しゃしゅしょ")
+        assertEquals(listOf("しゃ", "しゅ", "しょ"), u.moras.map { it.text })
+    }
+
+    @Test
+    fun parseLongVowel() {
+        val u = TextParser.parse("あー")
+        assertTrue("長音でモーラ長が伸びる", u.moras.last().length > 1.5f)
+    }
+
+    @Test
+    fun parseEmotionTag() {
+        val u = TextParser.parse("[喜:0.8]あ[/喜]")
+        val m = u.moras.first { !it.isPause }
+        assertEquals("joy", m.emotion)
+        assertEquals(0.8f, m.strength, 1e-4f)
+    }
+
+    @Test
+    fun parseAccentMarks() {
+        val u = TextParser.parse("あ'い")
+        val moras = u.moras.filter { !it.isPause }
+        assertEquals(1, moras[0].accent)
+        assertEquals(0, moras[1].accent)
+    }
+
+    @Test
+    fun synthesizeProducesAudio() {
+        val w = YukkuriTts.synthesize("あ")
+        assertTrue("サンプル数", w.size > 1000)
+        var peak = 0f
+        for (v in w) if (abs(v) > peak) peak = abs(v)
+        assertTrue("振幅が 1.0 以内", peak <= 1.0001f)
+        assertTrue("無音でない", rms(w) > 0.01)
+    }
+
+    @Test
+    fun pitchMatchesDesign() {
+        val w = YukkuriTts.synthesize("あーーーー", voice = "reimu")
+        val f0 = estimateF0(w, 22050)
+        // 設計（reimu 222Hz × やや上昇）に対して ±20% 以内
+        assertTrue("F0 が設計値付近: $f0", f0 > 170 && f0 < 330)
+
+        val wr = YukkuriTts.synthesize("あーーーー", voice = "reimu")
+        val wm = YukkuriTts.synthesize("あーーーー", voice = "marisa")
+        val fr = estimateF0(wr, 22050)
+        val fm = estimateF0(wm, 22050)
+        assertTrue("れいむ > まりさ: $fr vs $fm", fr > fm * 1.15)
+    }
+
+    @Test
+    fun emotionChangesBrightness() {
+        val normal = centroid(YukkuriTts.synthesize("あああ", emotion = "normal"), 22050)
+        val joy = centroid(YukkuriTts.synthesize("あああ", emotion = "joy", strength = 0.9f), 22050)
+        val sad = centroid(YukkuriTts.synthesize("あああ", emotion = "sad", strength = 0.9f), 22050)
+        println("centroid normal=$normal joy=$joy sad=$sad")
+        assertTrue("喜びの方が明るい", joy > normal)
+        assertTrue("悲しみの方が暗い", sad < normal)
+    }
+
+    @Test
+    fun speedAffectsDuration() {
+        val slow = YukkuriTts.synthesize("ああああ", speed = 1.0f)
+        val fast = YukkuriTts.synthesize("ああああ", speed = 1.5f)
+        assertTrue("速い方が短い: ${slow.size} vs ${fast.size}", fast.size < slow.size * 0.9)
+    }
+
+    @Test
+    fun noInterHarmonicNoise() {
+        // ザラつき（倍音間のノイズ）回帰テスト
+        val w = YukkuriTts.synthesize("あーーーー", emotion = "normal")
+        val sr = 22050
+        val n = 4096
+        val start = minOf(3000, maxOf(0, w.size - n - 1))
+        var maxHarm = 1e-9
+        var maxMid = 1e-9
+        for (k in 2..4) {
+            maxHarm = maxOf(maxHarm, bandMax(w, start, n, sr, 222.0 * k))
+            maxMid = maxOf(maxMid, bandMax(w, start, n, sr, 222.0 * k + 111.0))
+        }
+        val ratioDb = 20.0 * kotlin.math.log10(maxMid / maxHarm)
+        println("inter-harmonic noise = $ratioDb dB")
+        assertTrue("倍音間ノイズが -20dB 未満: $ratioDb", ratioDb < -20.0)
+    }
+
+    /** 単一ビンの DFT 振幅（周波数 ±15Hz の最大）。 */
+    private fun bandMax(w: FloatArray, start: Int, n: Int, sr: Int, freq: Double): Double {
+        var best = 0.0
+        var f = freq - 15.0
+        while (f <= freq + 15.0) {
+            var re = 0.0
+            var im = 0.0
+            for (i in 0 until n) {
+                val hann = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (n - 1))
+                val ang = -2.0 * Math.PI * f * i / sr
+                re += w[start + i] * hann * Math.cos(ang)
+                im += w[start + i] * hann * Math.sin(ang)
+            }
+            val mag = sqrt(re * re + im * im)
+            if (mag > best) best = mag
+            f += 2.5
+        }
+        return best
+    }
+
+    @Test
+    fun handlesPauseAndSokuon() {
+        val u = TextParser.parse("あっ、い。")
+        assertTrue("促音がある", u.moras.any { it.special == "sokuon" })
+        assertTrue("ポーズが 2 つ", u.moras.count { it.isPause } == 2)
+    }
+
+    /**
+     * Python リファレンス実装と同じ F0 計画になっているかの検証。
+     * 期待値は scripts/gen_golden.py が Python 側で生成したもの。
+     */
+    @Test
+    fun goldenMatchesPython() {
+        // hello: Python 版 F0 平均 223.52Hz / 371 フレーム
+        val p = Frontend.textToParams(
+            text = "こんにちは、ゆっくりしていってね。",
+            voice = "reimu", speed = 1.0f, sr = 22050,
+        )
+        assertEquals("フレーム数が Python 版と一致", 371, p.frameCount)
+
+        var sum = 0.0
+        var count = 0
+        for (v in p.f0) if (v > 0f) { sum += v; count++ }
+        val mean = sum / count
+        println("kotlin f0 mean = $mean (python 223.52)")
+        assertTrue("F0 平均が Python 版と近い: $mean", abs(mean - 223.52) < 12.0)
+
+        // marisa + 遅め + 音程 -2 半音
+        val pm = Frontend.textToParams(
+            text = "ゆっくりしていってね！", voice = "marisa",
+            speed = 0.8f, pitch = -2f, sr = 22050,
+        )
+        assertEquals("フレーム数（まりさ）", 313, pm.frameCount)
+        var sm = 0.0
+        var cm = 0
+        for (v in pm.f0) if (v > 0f) { sm += v; cm++ }
+        val meanM = sm / cm
+        println("kotlin marisa f0 mean = $meanM (python 130.08)")
+        assertTrue("まりさの F0 平均: $meanM", abs(meanM - 130.08) < 12.0)
+    }
+
+    @Test
+    fun producesDeterministicOutput() {
+        val a = YukkuriTts.synthesize("てすと", seed = 7L)
+        val b = YukkuriTts.synthesize("てすと", seed = 7L)
+        assertEquals(a.size, b.size)
+        var diff = 0f
+        for (i in a.indices) diff += abs(a[i] - b[i])
+        assertTrue("同一シードで同一波形", diff < 1e-3f)
+    }
+}

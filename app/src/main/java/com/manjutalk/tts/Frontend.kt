@@ -1,0 +1,396 @@
+package com.manjutalk.tts
+
+import kotlin.math.pow
+
+/**
+ * テキスト → 合成パラメータ（Python 実装 tts/yukkuri/frontend.py の移植）。
+ *
+ * VOICEVOX 的に「F0 カーブ + パワー + フォルマント列」を明示的に作る。
+ */
+object Frontend {
+
+    data class VoiceProfile(
+        val name: String,
+        val f0Base: Float,
+        val formantScale: Float,
+        val tilt: Float,
+        val vibratoRate: Float,
+        val vibratoDepth: Float,
+        val jitter: Float,
+    )
+
+    val VOICES: Map<String, VoiceProfile> = mapOf(
+        "reimu" to VoiceProfile("れいむ", 222f, 1.16f, 0.35f, 5.4f, 0.16f, 0.10f),
+        "marisa" to VoiceProfile("まりさ", 152f, 1.03f, 0.55f, 4.8f, 0.12f, 0.13f),
+        "low" to VoiceProfile("low", 112f, 0.95f, 0.65f, 4.4f, 0.10f, 0.12f),
+    )
+
+    val VOICE_ALIASES: Map<String, String> = mapOf(
+        "れいむ" to "reimu", "霊夢" to "reimu", "reimu" to "reimu",
+        "まりさ" to "marisa", "魔理沙" to "marisa", "marisa" to "marisa",
+        "ゆっくり" to "reimu",
+    )
+
+    /** 感情スタイル（normal からの差分を強さでブレンドして使う）。 */
+    data class Style(
+        val f0: Float = 1f,
+        val range: Float = 1f,
+        val rate: Float = 1f,
+        val bright: Float = 0f,
+        val power: Float = 1f,
+        val breath: Float = 0f,
+        val vib: Float = 1f,
+        val rise: Float = 0f,
+    )
+
+    val STYLES: Map<String, Style> = mapOf(
+        "normal" to Style(),
+        "joy" to Style(f0 = 1.08f, range = 1.35f, rate = 0.93f, bright = 0.55f, power = 1.08f, breath = 0.05f, vib = 1.30f, rise = 1.2f),
+        "fun" to Style(f0 = 1.05f, range = 1.30f, rate = 0.90f, bright = 0.45f, power = 1.05f, breath = 0.05f, vib = 1.20f, rise = 0.8f),
+        "angry" to Style(f0 = 1.04f, range = 1.20f, rate = 0.92f, bright = 0.25f, power = 1.18f, breath = 0.10f, vib = 0.70f, rise = -0.4f),
+        "sad" to Style(f0 = 0.92f, range = 0.62f, rate = 1.16f, bright = -0.45f, power = 0.82f, breath = 0.35f, vib = 0.60f, rise = -1.2f),
+        "shy" to Style(f0 = 1.03f, range = 0.85f, rate = 1.08f, bright = -0.15f, power = 0.80f, breath = 0.30f, vib = 0.90f, rise = 0.4f),
+        "troubled" to Style(f0 = 0.97f, range = 0.78f, rate = 1.05f, bright = -0.25f, power = 0.88f, breath = 0.18f, vib = 0.80f, rise = -0.6f),
+        "surprised" to Style(f0 = 1.12f, range = 1.45f, rate = 0.88f, bright = 0.60f, power = 1.10f, breath = 0.12f, vib = 0.60f, rise = 1.6f),
+        "whisper" to Style(f0 = 1.00f, range = 0.80f, rate = 1.05f, bright = -0.10f, power = 0.55f, breath = 1.60f, vib = 0.50f, rise = 0.0f),
+    )
+
+    private val NORMAL = STYLES.getValue("normal")
+
+    fun blendStyle(name: String, strength: Float): Style {
+        val s = STYLES[name] ?: NORMAL
+        val k = strength.coerceIn(0f, 1f)
+        fun b(a: Float, base: Float) = base + (a - base) * k
+        return Style(
+            f0 = b(s.f0, NORMAL.f0), range = b(s.range, NORMAL.range),
+            rate = b(s.rate, NORMAL.rate), bright = b(s.bright, NORMAL.bright),
+            power = b(s.power, NORMAL.power), breath = b(s.breath, NORMAL.breath),
+            vib = b(s.vib, NORMAL.vib), rise = b(s.rise, NORMAL.rise),
+        )
+    }
+
+    const val MORA_SEC = 0.126f
+
+    private fun formantScaleForVowel(v: String, base: Float): Float {
+        val tweak = when (v) {
+            "i" -> 1.03f
+            "u" -> 0.97f
+            "o" -> 0.98f
+            else -> 1.00f
+        }
+        return base * tweak
+    }
+
+    private data class Phrase(
+        val start: Int, val end: Int, val accent: Int,
+        val question: Boolean, val exclaim: Boolean,
+    )
+
+    private fun phrases(moras: List<Mora>): List<Phrase> {
+        val out = mutableListOf<Phrase>()
+        var start = 0
+        for (idx in moras.indices) {
+            if (moras[idx].isPause) {
+                if (idx > start) out.add(makePhrase(moras, start, idx))
+                start = idx + 1
+            }
+        }
+        if (start < moras.size) out.add(makePhrase(moras, start, moras.size))
+        return out
+    }
+
+    private fun makePhrase(moras: List<Mora>, start: Int, end: Int): Phrase {
+        var accent = -1
+        for (i in start until end) {
+            if (moras[i].accent != 0) { accent = i; break }
+        }
+        if (accent < 0) accent = guessAccent(moras, start, end)
+        val last = moras[end - 1].text
+        return Phrase(start, end, accent,
+            question = last == "?" || last == "？",
+            exclaim = last == "!" || last == "！")
+    }
+
+    /** 簡易アクセント推定（平板 / 中高 / 頭高）。 */
+    private fun guessAccent(moras: List<Mora>, start: Int, end: Int): Int {
+        val n = end - start
+        if (n <= 2) return -1
+        val first = moras[start]
+        return if (first.consonant in listOf("k", "s", "t", "h", "p", "c", "f")) {
+            start + maxOf(1, n - 2)
+        } else {
+            start
+        }
+    }
+
+    private fun moraDur(m: Mora, speed: Float, styleRate: Float): Float {
+        val base = MORA_SEC * speed * styleRate
+        return when (m.special) {
+            "sokuon" -> base * 0.72f
+            "hatsuon" -> base * 0.85f
+            else -> base * m.length
+        }
+    }
+
+    private fun phraseF0(ph: Phrase, idx: Int, rel: Float, st: Style): Float {
+        val rng = st.range
+        val decl = -0.9f * rel
+        var pitch: Float
+        if (ph.accent >= 0) {
+            if (idx <= ph.accent) {
+                val base = if (idx == ph.start && ph.accent > ph.start) 1.4f else 2.4f
+                pitch = base * rng
+            } else {
+                pitch = -1.1f * rng
+            }
+        } else {
+            pitch = 1.1f * rng
+        }
+        if (ph.question) {
+            if (rel > 0.55f) pitch += (rel - 0.55f) / 0.45f * (3.2f * rng + st.rise)
+        } else if (ph.exclaim) {
+            if (rel > 0.75f) pitch += (rel - 0.75f) / 0.25f * (1.2f * rng)
+        }
+        return pitch + decl + 0.5f
+    }
+
+    // ------------------------------------------------------------------ 計画
+    private class Plan(
+        var start: Int,
+        val frames: Int,
+        val f0: Float,
+        val power: Float,
+        val voicing: Float,
+        val aspiration: Float,
+        val frication: Float,
+        val fricCenter: Float,
+        val fricBw: Float,
+        val nasal: Float,
+        val tilt: Float,
+        val fscale: Float,
+        val formants: List<Dsp.Formant>,
+    )
+
+    private fun planFrames(moras: List<Mora>, utt: Utterance, vp: VoiceProfile): List<Plan> {
+        val plans = mutableListOf<Plan>()
+        val frameSec = Dsp.FRAME_MS / 1000f
+
+        for (ph in phrases(moras)) {
+            val durs = ArrayList<Float>(ph.end - ph.start)
+            for (i in ph.start until ph.end) {
+                val m = moras[i]
+                val st = blendStyle(m.emotion, if (m.strength > 0f) m.strength else 0f)
+                durs.add(moraDur(m, utt.speed, st.rate))
+            }
+            var total = 0f
+            for (d in durs) total += d
+            if (total <= 0f) total = 1f
+
+            var pos = 0f
+            for ((k, i) in (ph.start until ph.end).withIndex()) {
+                val m = moras[i]
+                val st = blendStyle(m.emotion, if (m.strength > 0f) m.strength else 0f)
+                val dur = durs[k]
+                val rel = (pos + dur / 2f) / total
+                pos += dur
+
+                val baseF0 = vp.f0Base * utt.f0Scale * st.f0
+                val pitch = phraseF0(ph, i, rel, st)
+                var f0v = baseF0 * 2f.pow(pitch / 12f)
+                f0v *= 2f.pow((utt.pitchShift + m.accent) / 12f)
+                f0v = f0v.coerceIn(60f, 700f)
+
+                val bright = st.bright
+                val tiltV = vp.tilt - 0.55f * bright
+                val fsc = formantScaleForVowel(if (m.vowel.isEmpty()) "a" else m.vowel, vp.formantScale) *
+                    (1f + 0.05f * bright)
+                val pw = st.power
+
+                if (m.isPause) {
+                    val n = maxOf(1, Math.round(m.pauseSec / frameSec))
+                    plans.add(Plan(0, n, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, tiltV, fsc,
+                        Dsp.VOWEL_FORMANTS.getValue("a")))
+                    continue
+                }
+
+                if (m.special == "sokuon") {
+                    val n = maxOf(1, Math.round(dur / frameSec))
+                    plans.add(Plan(0, n, f0v * 0.98f, 0.05f * pw, 0.05f, 0f, 0f, 0f, 0f, 0f,
+                        tiltV, fsc, Dsp.HATSUON_FORMANTS))
+                    continue
+                }
+
+                if (m.special == "hatsuon") {
+                    val n = maxOf(1, Math.round(dur / frameSec))
+                    plans.add(Plan(0, n, f0v, 0.75f * pw, 0.70f, 0.05f, 0f, 0f, 0f, 0.65f,
+                        tiltV + 0.15f, fsc, Dsp.HATSUON_FORMANTS))
+                    continue
+                }
+
+                val cons = m.consonant
+                val vow = if (m.vowel.isEmpty()) "a" else m.vowel
+                val vowelF = Dsp.VOWEL_FORMANTS.getValue(vow)
+                var vdur = dur
+
+                val tgt = Dsp.CONSONANTS[cons]
+                if (cons.isNotEmpty() && tgt != null) {
+                    val cdur = minOf(tgt.durMs / 1000f, dur * 0.65f)
+                    val n = maxOf(1, Math.round(cdur / frameSec))
+                    val cf = blendFormants(tgt.formants, vowelF, 0.35f)
+                    for (k in 0 until n) {
+                        val frac = k.toFloat() / maxOf(1, n - 1)
+                        val isBurst = frac > 0.55f
+                        val vo = tgt.voicing
+                        val fr = if (isBurst) tgt.frication else 0f
+                        val asp = tgt.aspiration * (0.4f + 0.6f * frac)
+                        val cl = if (!isBurst) tgt.closure * (1f - frac) else 0f
+                        val p = (1f - cl) * (if (vo > 0f) vo else 0f) * pw
+                        plans.add(Plan(0, 1, f0v, maxOf(0.12f * pw, p), vo, asp, fr,
+                            tgt.fricCenter, maxOf(400f, tgt.fricBw), tgt.nasal, tiltV, fsc, cf))
+                    }
+                    vdur = maxOf(0.02f, dur - cdur)
+                }
+
+                val nv = maxOf(1, Math.round(vdur / frameSec))
+                val breath = blendStyle(m.emotion, m.strength).breath
+                for (k in 0 until nv) {
+                    val frac = k.toFloat() / maxOf(1, nv - 1)
+                    var env = minOf(1f, frac / 0.12f + 0.35f) * minOf(1f, (1f - frac) / 0.15f + 0.55f)
+                    env = env.coerceIn(0.75f, 1f)
+                    plans.add(Plan(0, 1, f0v, pw * env, 1f, 0.02f + 0.5f * breath, 0f, 0f, 0f, 0f,
+                        tiltV, fsc, vowelF))
+                }
+            }
+        }
+        var idx = 0
+        for (p in plans) { p.start = idx; idx += p.frames }
+        return plans
+    }
+
+    private fun blendFormants(a: List<Dsp.Formant>, b: List<Dsp.Formant>, k: Float): List<Dsp.Formant> {
+        val n = minOf(a.size, b.size)
+        return (0 until n).map { i ->
+            Dsp.Formant(
+                a[i].freq * (1 - k) + b[i].freq * k,
+                a[i].bw * (1 - k) + b[i].bw * k,
+                a[i].amp * (1 - k) + b[i].amp * k,
+            )
+        }
+    }
+
+    /** 3 次移動平均（端は複製）。 */
+    private fun smooth(x: FloatArray, n: Int): FloatArray {
+        if (n <= 0 || x.size < 3) return x
+        var cur = x
+        repeat(n) {
+            val out = FloatArray(cur.size)
+            for (i in cur.indices) {
+                val a = cur[(i - 1).coerceAtLeast(0)]
+                val b = cur[i]
+                val c = cur[(i + 1).coerceAtMost(cur.size - 1)]
+                out[i] = (a + b + c) / 3f
+            }
+            cur = out
+        }
+        return cur
+    }
+
+    /** 有声区間だけを平滑化（ポーズをまたいで 0 に引っ張らない）。 */
+    private fun smoothF0(f0: FloatArray): FloatArray {
+        val out = f0.copyOf()
+        var i = 0
+        while (i < f0.size) {
+            if (f0[i] <= 20f) { i++; continue }
+            var j = i
+            while (j < f0.size && f0[j] > 20f) j++
+            if (j - i >= 3) {
+                val seg = FloatArray(j - i) { f0[i + it] }
+                val sm = smooth(seg, 2)
+                var a = 0f; var b = 0f
+                for (v in seg) a += v
+                for (v in sm) b += v
+                val offset = (a - b) / seg.size
+                for (k in seg.indices) out[i + k] = sm[k] + offset
+            }
+            i = j
+        }
+        return out
+    }
+
+    // ------------------------------------------------------------------ 出力
+    fun buildParams(utt: Utterance, sr: Int = 22050): Dsp.Params {
+        val voiceName = VOICE_ALIASES[utt.voice] ?: utt.voice
+        val vp = VOICES[voiceName] ?: VOICES.getValue("reimu")
+
+        val plans = planFrames(utt.moras, utt, vp)
+        var total = 8
+        for (p in plans) total += p.frames
+
+        val f0 = FloatArray(total)
+        val power = FloatArray(total)
+        val voicing = FloatArray(total)
+        val aspiration = FloatArray(total)
+        val frication = FloatArray(total)
+        val fricCenter = FloatArray(total)
+        val fricBw = FloatArray(total)
+        val nasal = FloatArray(total)
+        val tilt = FloatArray(total) { vp.tilt }
+        val fscale = FloatArray(total) { vp.formantScale }
+        val formants = ArrayList<List<Dsp.Formant>>(total)
+        repeat(total) { formants.add(Dsp.VOWEL_FORMANTS.getValue("a")) }
+
+        for (p in plans) {
+            for (k in 0 until p.frames) {
+                val idx = p.start + k
+                if (idx >= total) break
+                f0[idx] = p.f0
+                power[idx] = p.power
+                voicing[idx] = p.voicing
+                aspiration[idx] = p.aspiration
+                frication[idx] = p.frication
+                fricCenter[idx] = p.fricCenter
+                fricBw[idx] = p.fricBw
+                nasal[idx] = p.nasal
+                tilt[idx] = p.tilt
+                fscale[idx] = p.fscale
+                formants[idx] = p.formants
+            }
+        }
+
+        var f0s = smoothF0(f0)
+        var pw = smooth(power, 2)
+        var vc = smooth(voicing, 1)
+        var asp = smooth(aspiration, 1)
+        var fr = smooth(frication, 1)
+
+        // 末尾の無音
+        val tail = 6
+        f0s = f0s + FloatArray(tail)
+        pw = pw + FloatArray(tail)
+        vc = vc + FloatArray(tail)
+        asp = asp + FloatArray(tail)
+        fr = fr + FloatArray(tail)
+        val nas = nasal + FloatArray(tail)
+        val fc = fricCenter + FloatArray(tail)
+        val fb = fricBw + FloatArray(tail)
+        val tl = tilt + FloatArray(tail)
+        val fs = fscale + FloatArray(tail)
+        repeat(tail) { formants.add(Dsp.VOWEL_FORMANTS.getValue("a")) }
+
+        return Dsp.Params(sr, f0s, pw, formants, vc, asp, fr, fc, fb, nas, tl, fs)
+    }
+
+    fun textToParams(
+        text: String,
+        voice: String = "reimu",
+        speed: Float = 1f,
+        pitch: Float = 0f,
+        volume: Float = 0f,
+        emotion: String = "normal",
+        strength: Float = 0f,
+        sr: Int = 22050,
+    ): Dsp.Params {
+        val utt = TextParser.parse(text, voice, speed, pitch, volume, emotion, strength)
+        return buildParams(utt, sr)
+    }
+}
