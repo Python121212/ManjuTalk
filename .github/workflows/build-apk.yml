@@ -30,13 +30,21 @@ jobs:
       - name: Decode keystore (release signing)
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_TYPE: ${{ secrets.KEYSTORE_TYPE }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ]; then
             echo "$KEYSTORE_BASE64" | base64 -d > app/release.keystore
-            echo "Release keystore decoded."
+            echo "Release keystore decoded ($(stat -c%s app/release.keystore) bytes)."
+            if [ "$KEYSTORE_TYPE" = "JKS" ]; then
+              file app/release.keystore || true
+            else
+              openssl pkcs12 -in app/release.keystore -noout -passin "pass:${{ secrets.KEYSTORE_PASSWORD }}" >/dev/null 2>&1 \
+                && echo "PKCS12 keystore verified." \
+                || echo "::warning::PKCS12 check failed (password or format mismatch)."
+            fi
           else
             echo "::warning::KEYSTORE_BASE64 secret is not set. Falling back to debug signing."
-            echo "Set KEYSTORE_BASE64 / KEY_ALIAS / KEYSTORE_PASSWORD / KEY_PASSWORD in Settings > Secrets and variables > Actions."
+            echo "Set KEYSTORE_BASE64 / KEYSTORE_TYPE / KEY_ALIAS / KEYSTORE_PASSWORD / KEY_PASSWORD in Settings > Secrets and variables > Actions."
           fi
 
       - name: Grant execute permission for gradlew
@@ -51,9 +59,27 @@ jobs:
         env:
           VERSION_CODE: ${{ github.run_number }}
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_TYPE: ${{ secrets.KEYSTORE_TYPE }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+
+      - name: Verify APK signing certificate
+        run: |
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -n 1)
+          echo "APK: $APK"
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          APKSIGNER=$(ls "$SDK"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs "$APK" | tee certs.txt
+            if grep -q "CN=ManjuTalk" certs.txt; then
+              echo "::notice::APK is signed with the ManjuTalk RELEASE certificate."
+            elif grep -q "CN=Android Debug" certs.txt; then
+              echo "::warning::APK is signed with the ANDROID DEBUG certificate (secrets not set)."
+            fi
+          else
+            echo "::warning::apksigner not found; skipping signature check."
+          fi
 
       - name: Report build errors
         if: failure()

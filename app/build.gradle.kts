@@ -17,11 +17,13 @@ android {
     }
 
     // リリース署名（GitHub Secrets が設定されている場合のみ実キーストアを使用）
+    // ワークフローは KEYSTORE_BASE64 を app/release.keystore にデコードする
     val hasReleaseKey = !(System.getenv("KEYSTORE_BASE64") ?: "").isBlank()
     signingConfigs {
         if (hasReleaseKey) {
             create("release") {
                 storeFile = file("release.keystore")
+                storeType = System.getenv("KEYSTORE_TYPE") ?: "PKCS12"
                 storePassword = System.getenv("KEYSTORE_PASSWORD")
                 keyAlias = System.getenv("KEY_ALIAS")
                 keyPassword = System.getenv("KEY_PASSWORD")
