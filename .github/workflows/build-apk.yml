@@ -43,13 +43,25 @@ jobs:
         run: chmod +x gradlew
 
       - name: Build release APK
-        run: ./gradlew assembleRelease --stacktrace
+        run: |
+          ./gradlew assembleRelease --stacktrace > build-output.txt 2>&1
+          code=$?
+          tail -n 80 build-output.txt
+          exit $code
         env:
           VERSION_CODE: ${{ github.run_number }}
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+
+      - name: Report build errors
+        if: failure()
+        run: |
+          echo "::error::Build failed. Error summary:"
+          grep -E "FAILURE:|What went wrong|Execution failed|error:|Caused by|Exception|Could not" build-output.txt | head -n 30 | while IFS= read -r line; do
+            echo "::error::$line"
+          done
 
       - name: List APK
         run: ls -lh app/build/outputs/apk/release/
