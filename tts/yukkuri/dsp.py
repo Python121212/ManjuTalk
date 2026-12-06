@@ -280,24 +280,46 @@ def synthesize(p: Params, seed: int = 0) -> np.ndarray:
 
 def _glottal_wave(phase: np.ndarray, sr: int, f0: np.ndarray) -> np.ndarray:
     """
-    有声源：インパルス列（平坦スペクトル）。
+    有声源：帯域制限インパルス列。
 
     声帯の低域通過特性（-12dB/oct）は声道フィルタ側の
-    _build_filter() で掛ける。Klatt 型フォルマント合成の标准手法で、
+    _build_filter() で掛ける。Klatt 型フォルマント合成の標準手法で、
     倍音包絡が滑らかになり「ザラつき」「かすれ」が出ない。
 
-    以前は Rosenberg 波の微分を使っていたが、倍音包絡が凸凹になり
-    子音が多い文でノイズ感が出たため、この方式に変更した。
+    ・インパルスは「位相の折り返し位置」から小数サンプル精度で置く
+    ・窓かけ sinc（Blackman 窓）で帯域制限する
+
+    以前は整数サンプルに 3 点三角パルスを置いていたが、
+      - パルス位置の量子化誤差（最大 0.5 サンプル）が位相ジッタになる
+      - 三角窓カーネルの遮断が緩く 8kHz 以上が折り返す
+    という 2 つの理由で「い」のような高い第 2 フォルマントを持つ母音で
+    「シャー」というノイズが乗っていた。
     """
-    imp = np.zeros_like(phase)
-    wrap = np.where(np.diff(phase) < 0)[0] + 1
-    imp[wrap] = 1.0
-    if len(wrap) == 0:
-        imp[0] = 1.0
-    # 2サンプルの三角パルスにして超高域のエイリアスを抑える
-    kernel = np.array([0.25, 0.5, 0.25])
-    imp = np.convolve(imp, kernel, mode="same")
-    return imp
+    n = len(phase)
+    taps = 25
+    # 折り返し点（= 声帯パルスの発生位置）と、その 1 サンプル内の端数
+    idx = np.where(np.diff(phase) < 0)[0] + 1
+    if len(idx) == 0:
+        return np.zeros(n, dtype=np.float64)
+
+    step = np.maximum(f0[idx], 1e-3) / sr          # 1 サンプルあたりの位相
+    frac = np.clip((phase[idx] + step) / np.maximum(step, 1e-9), 0.0, 1.0)
+
+    # 帯域制限カーネル（ナイキストの 88% まで）
+    cutoff = 0.44
+    m = np.arange(taps) - taps // 2
+    window = np.blackman(taps)
+
+    imp = np.zeros(n + taps)
+    for k, (pos, fr) in enumerate(zip(idx, frac)):
+        kern = cutoff * np.sinc(cutoff * (m - fr)) * window
+        base = pos - taps // 2 + taps
+        lo = max(0, base)
+        hi = min(len(imp), base + taps)
+        if hi > lo:
+            imp[lo:hi] += kern[lo - base:hi - base]
+    return imp[taps:taps + n]
+
 
 def _apply_time_varying_filter(x: np.ndarray, p: Params, sr: int, hop: int,
                               fscale: np.ndarray, tilt: np.ndarray, interp) -> np.ndarray:

@@ -214,18 +214,8 @@ object Dsp {
         val tilt = interpFrames(p.tilt, nFrames, hop, n)
         val fscale = interpFrames(p.formantScale, nFrames, hop, n)
 
-        // ---- 励振源：位相蓄積 → インパルス列（2 点三角パルス）
-        val excitation = FloatArray(n)
-        var phase = 0.0
-        for (i in 0 until n) {
-            phase += maxOf(f0[i], 1e-3f) / sr
-            if (phase >= 1.0) {
-                phase -= 1.0
-                excitation[i] = 0.5f
-                if (i + 1 < n) excitation[i + 1] = excitation[i + 1] + 0.25f
-                if (i > 0) excitation[i - 1] = excitation[i - 1] + 0.25f
-            }
-        }
+        // ---- 励振源：位相蓄積 → 帯域制限インパルス列
+        val excitation = glottalWave(f0, sr, n)
         for (i in 0 until n) excitation[i] = excitation[i] * voicing[i] * power[i]
 
         // ---- 声道フィルタ（時間変化する STFT フィルタ）
@@ -260,6 +250,49 @@ object Dsp {
         val g = 0.92f / peak
         for (i in 0 until n) y[i] = y[i] * g
         return y
+    }
+
+    /**
+     * 有声源：帯域制限インパルス列。
+     *
+     * パルスを「位相折り返し位置」から小数サンプル精度で置き、
+     * Blackman 窓かけ sinc で帯域制限する。
+     *
+     * 以前は整数サンプルに 3 点三角パルスを置いていたが、
+     * パルス位置の量子化誤差が位相ジッタ（＝かすれ）になり、
+     * 三角カーネルの遮断が緩いため 8kHz 以上が折り返して
+     * 「い」のような母音に「シャー」というノイズが乗っていた。
+     */
+    private fun glottalWave(f0: FloatArray, sr: Int, n: Int): FloatArray {
+        val taps = 25
+        val half = taps / 2
+        val out = FloatArray(n)
+        val cutoff = 0.44
+        val window = FloatArray(taps) {
+            0.42f - 0.5f * kotlin.math.cos((2.0 * Math.PI * it / (taps - 1)).toFloat()) +
+                0.08f * kotlin.math.cos((4.0 * Math.PI * it / (taps - 1)).toFloat())
+        }
+
+        var phase = 0.0
+        for (i in 0 until n) {
+            val step = maxOf(f0[i], 1e-3f) / sr
+            phase += step
+            if (phase >= 1.0) {
+                phase -= 1.0
+                // サンプル内の端数位置（0..1）
+                val frac = (phase / maxOf(step.toDouble(), 1e-9)).coerceIn(0.0, 1.0)
+                // 窓かけ sinc を加算
+                for (t in 0 until taps) {
+                    val x = (t - half) - frac
+                    val sincArg = Math.PI * cutoff * x
+                    val sinc = if (kotlin.math.abs(x) < 1e-9) 1.0 else kotlin.math.sin(sincArg).toDouble() / sincArg
+                    val v = (cutoff * sinc * window[t]).toFloat()
+                    val idx = i + t - half
+                    if (idx in 0 until n) out[idx] = out[idx] + v
+                }
+            }
+        }
+        return out
     }
 
     private fun interpFrames(src: FloatArray, nFrames: Int, hop: Int, n: Int): FloatArray {

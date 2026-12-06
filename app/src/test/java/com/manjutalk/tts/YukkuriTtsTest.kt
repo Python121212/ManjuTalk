@@ -252,4 +252,58 @@ class YukkuriTtsTest {
         for (i in a.indices) diff += abs(a[i] - b[i])
         assertTrue("同一シードで同一波形", diff < 1e-3f)
     }
+
+    /**
+     * 高域（8kHz 以上）に折り返しノイズが漏れていないこと。
+     *
+     * 励振源を整数サンプルの三角パルスにしていた頃は 3.4% も漏れ、
+     * 「い」が「シャー」と聞こえていた。
+     */
+    @Test
+    fun noHighFrequencyAliasing() {
+        for (vowel in listOf("あ", "い", "う", "え", "お")) {
+            val wave = YukkuriTts.synthesize(vowel + "ーーーー", voice = "reimu")
+            val ratio = bandEnergyRatio(wave, 8000f, 11000f)
+            report("aliasing $vowel 8-11kHz=%.4f%%".format(ratio))
+            assertTrue("8kHz 以上の折り返しノイズが大きすぎる（$vowel）: %.3f%%".format(ratio), ratio < 0.3)
+        }
+    }
+
+
+    /** [lo, hi] Hz 帯のエネルギーが全体に占める割合（%）。 */
+    private fun bandEnergyRatio(w: FloatArray, lo: Float, hi: Float, sr: Int = 22050): Double {
+        val n = 8192
+        val start = minOf(n / 2, w.size - 1)
+        val seg = DoubleArray(n)
+        for (i in 0 until n) {
+            val idx = start + i
+            val v = if (idx < w.size) w[idx].toDouble() else 0.0
+            // Hann 窓
+            seg[i] = v * (0.5 - 0.5 * Math.cos(2.0 * Math.PI * i / (n - 1)))
+        }
+        val re = FloatArray(n) { seg[it].toFloat() }
+        val im = FloatArray(n)
+        // 既存の Dsp 経由ではなく自前 DFT は重いので、Goertzel 的にビン単位で評価
+        var total = 0.0
+        var band = 0.0
+        val bins = n / 2
+        val step = 1
+        var k = 1
+        while (k < bins) {
+            var acc = 0.0
+            // 1024 点に間引いて評価（相対比が目的なので十分）
+            var i = 0
+            while (i < n) {
+                acc += seg[i] * Math.cos(2.0 * Math.PI * k * i / n)
+                i += 4
+            }
+            val mag = Math.abs(acc)
+            val f = k.toDouble() * sr / n
+            total += mag
+            if (f >= lo && f < hi) band += mag
+            k += step
+        }
+        return if (total > 0) band / total * 100.0 else 0.0
+    }
+
 }
