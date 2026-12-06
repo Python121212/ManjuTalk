@@ -261,11 +261,27 @@ object Dsp {
         }
         for (i in 0 until n) y[i] = kotlin.math.tanh(y[i] * 1.4f) * 0.85f
         highpass(y, sr, 70f)
+        // 最終ゲインは「有声部の RMS」で決める。全体のピークで正規化すると
+        // 摩擦音やバーストの尖ったピークに引っ張られ、母音が潰れる
+        // （子音のある音だけ母音が 1/40 になっていた）。
+        var vSum = 0.0
+        var vCnt = 0
+        for (i in 0 until n) {
+            if (power[i] > 0.25f) { vSum += y[i].toDouble() * y[i]; vCnt++ }
+        }
+        if (vCnt > sr / 50) {
+            val rmsV = Math.sqrt(vSum / vCnt)
+            if (rmsV > 1e-9) {
+                val gv = (0.28 / rmsV).toFloat()
+                for (i in 0 until n) y[i] = y[i] * gv
+            }
+        }
         var peak = 0f
         for (i in 0 until n) { val a = kotlin.math.abs(y[i]); if (a > peak) peak = a }
-        if (peak <= 0f) peak = 1f
-        val g = 0.92f / peak
-        for (i in 0 until n) y[i] = y[i] * g
+        if (peak > 0.98f) {
+            val g = 0.98f / peak
+            for (i in 0 until n) y[i] = y[i] * g
+        }
         return y
     }
 
@@ -317,6 +333,27 @@ object Dsp {
                     if (idx in 0 until n) out[idx] = out[idx] + v
                 }
             }
+        }
+        // 声門波のスペクトル傾斜（-12dB/oct）。生のインパルス列は
+        // ピーク/RMS が 10〜16 あり、クリックの連続＝耳障りなノイズになる。
+        var sm = lowpass(lowpass(lowpass(out, sr, 200f), sr, 200f), sr, 200f)
+        // ローパスで振幅が 1/57 に落ちる。ノイズ成分と同じ土俵で音量を
+        // 比べられるようピーク 1.0 に戻す（戻さないと子音だけ極端に
+        // 大きく、母音が消えたように聞こえる）。
+        var pk = 0f
+        for (v in sm) pk = maxOf(pk, kotlin.math.abs(v))
+        if (pk > 1e-12f) for (i in sm.indices) sm[i] = sm[i] / pk
+        return sm
+    }
+
+    private fun lowpass(x: FloatArray, sr: Int, fc: Float): FloatArray {
+        if (x.isEmpty()) return x
+        val a = Math.exp(-2.0 * Math.PI * fc / sr).toFloat()
+        val out = FloatArray(x.size)
+        var acc = 0f
+        for (i in x.indices) {
+            acc = a * acc + (1f - a) * x[i]
+            out[i] = acc
         }
         return out
     }
@@ -529,7 +566,18 @@ object Dsp {
         val ref = rmsOf(bandPass(voiced, 500.0, 4000.0))
         if (ref <= 1e-6) return fric
 
-        val k = (FRIC_RATIO * ref / cur).coerceIn(0.25, 6.0).toFloat()
+        // 帯域の中心が高いほど可聴帯域(500-4kHz)に入る割合が下がる
+        // （4400Hz は 30%、3400Hz は 82%）。可聴域で揃えると「さ」だけ
+        // 2.7 倍大きく聞こえるので、全帯域で同じ音量になるよう補正する。
+        // 可聴域(500-4kHz)のエネルギー比。低域を除いた信号を基準にする
+        // （bandPass は 500Hz 未満を落とすので、その出力同士で比べる）。
+        val lo = bandPass(fric, 0.0, 8000.0)
+        val hi = bandPass(fric, 500.0, 4000.0)
+        val ref2 = rmsOf(lo)
+        var audRatio = 1.0
+        if (ref2 > 1e-9) audRatio = (rmsOf(hi) / ref2).coerceIn(0.02, 1.0)
+        var k = (FRIC_RATIO * ref / cur).coerceIn(0.5, 300.0).toFloat()
+        if (audRatio > 0.05) k = (k / Math.sqrt(audRatio)).toFloat()
         return FloatArray(fric.size) { fric[it] * k }
     }
 
