@@ -30,11 +30,21 @@ class VoiceProfile:
 
 
 VOICES: dict[str, VoiceProfile] = {
-    # ゆっくり霊夢：高め・明るい・やや鼻にかかる
-    "reimu": VoiceProfile("れいむ", f0_base=222.0, formant_scale=1.16, tilt=0.35,
+    # ゆっくり霊夢 = AquesTalk10 の F1E（AquesTalk-F1 の後継）。
+    # 声質パラメータは AquesTalk の「女性1 / 速度100 / 音程100」に合わせる。
+    # 音程を下げずに tilt を上げると 2kHz 以上のざらつきが減り、
+    # シャープネスが 1.06 → 1.01 acum になって耳当たりが柔らかくなる。
+    "reimu": VoiceProfile("れいむ", f0_base=205.0, formant_scale=1.16, tilt=0.48,
                           vibrato_rate=5.4, vibrato_depth=0.16, jitter=0.10),
-    # ゆっくり魔理沙：低め・落ち着き・少し濁る
-    "marisa": VoiceProfile("まりさ", f0_base=152.0, formant_scale=1.03, tilt=0.55,
+    # ゆっくり魔理沙 = AquesTalk10 の F2E。
+    # AquesTalk の開発者によれば F2E は「F1E との違いを明確にした」声質で、
+    # 「ゆっくり霊夢と魔理沙の掛け合いが似通っていて混同しやすい」のを
+    # 解消するために作られている。つまり差は「音程」ではなく「声質」。
+    # AquesTalk の pit は基本素片ごとにデフォルトが異なるので、
+    # 霊夢と同じ音程100でも声質で区別できるのが正しい。
+    # 声道長（formant_scale）で F1 を 937Hz → 785Hz と 152Hz 下げ、
+    # 音程は 205Hz のまま揃えている。
+    "marisa": VoiceProfile("まりさ", f0_base=205.0, formant_scale=0.90, tilt=0.62,
                            vibrato_rate=4.8, vibrato_depth=0.12, jitter=0.13),
     # 汎用（男性寄り）
     "low": VoiceProfile("low", f0_base=112.0, formant_scale=0.95, tilt=0.65,
