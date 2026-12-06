@@ -34,7 +34,7 @@ VOICES: dict[str, VoiceProfile] = {
     # 声質パラメータは AquesTalk の「女性1 / 速度100 / 音程100」に合わせる。
     # 音程を下げずに tilt を上げると 2kHz 以上のざらつきが減り、
     # シャープネスが 1.06 → 1.01 acum になって耳当たりが柔らかくなる。
-    "reimu": VoiceProfile("れいむ", f0_base=205.0, formant_scale=1.16, tilt=0.48,
+    "reimu": VoiceProfile("れいむ", f0_base=265.0, formant_scale=1.40, tilt=0.40,
                           vibrato_rate=5.4, vibrato_depth=0.16, jitter=0.10),
     # ゆっくり魔理沙 = AquesTalk10 の F2E。
     # AquesTalk の開発者によれば F2E は「F1E との違いを明確にした」声質で、
@@ -44,7 +44,7 @@ VOICES: dict[str, VoiceProfile] = {
     # 霊夢と同じ音程100でも声質で区別できるのが正しい。
     # 声道長（formant_scale）で F1 を 937Hz → 785Hz と 152Hz 下げ、
     # 音程は 205Hz のまま揃えている。
-    "marisa": VoiceProfile("まりさ", f0_base=205.0, formant_scale=0.90, tilt=0.62,
+    "marisa": VoiceProfile("まりさ", f0_base=265.0, formant_scale=1.00, tilt=0.60,
                            vibrato_rate=4.8, vibrato_depth=0.12, jitter=0.13),
     # 汎用（男性寄り）
     "low": VoiceProfile("low", f0_base=112.0, formant_scale=0.95, tilt=0.65,

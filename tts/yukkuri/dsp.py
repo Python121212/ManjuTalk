@@ -193,11 +193,14 @@ def _build_filter(freqs: np.ndarray, sr: int, formants, scale: float,
     # 「い・う」が 99% 500Hz 未満＝こもった声になっていた。
     # 指数 0.7 なら F2 が -2dB 前後で残り、基音も適正レベルになる。
     ref = np.maximum(freqs, 60.0) / 300.0
-    h_src = 1.0 / (1.0 + ref ** 0.7) * (ref ** (-db_per_oct / 6.02))
+    # 指数は本物の AquesTalk F1E（ゆっくり霊夢）の実測に合わせて 2.4。
+    # 0.7 では基音(H1)より F1 付近の倍音が強くなり、800-2000Hz に
+    # 75% が集まる「細くて軽い」声になる。本物は 250-800Hz に 96%、
+    # H2 は H1 より 10dB 低いだけ。2.4 で 250-400Hz が 74%（本物 73%）。
+    h_src = 1.0 / (1.0 + ref ** 2.4) * (ref ** (-db_per_oct / 6.02))
 
-    # 3) 放射特性（+6dB/oct）
-    rad = 2.0 * np.sin(np.pi * freqs / sr + 1e-6)
-    rad = np.maximum(rad, 1e-5)
+    # 3) 放射特性（唇での微分）。本物の高域の落ち方に合わせて 0.8 乗。
+    rad = np.maximum(2.0 * np.sin(np.pi * freqs / sr + 1e-6), 1e-5) ** 0.8
 
     H = H * h_src * rad
 
