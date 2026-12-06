@@ -92,9 +92,10 @@ CONSONANTS: dict[str, tuple[float, FormantTarget]] = {
     # 摩擦音
     # /s/ の摩擦は日本語では 4〜7kHz だが、スマホのスピーカーは 4kHz 以上が
     # ほとんど出ない。6.2kHz 中心だと可聴域に 0.6% しか残らず「無音」になるため、
-    # 可聴域の下端に寄せて 4.4kHz 中心にしている（子音が聞こえることを優先）。
+    # 可聴域の下端に寄せて 3.9kHz 中心にしている（子音が聞こえることを優先）。
+    # 帯域は広めに。狭いバンドパスは「キーン」とした人工的なノイズになる。
     "s": _C(105, formants=VOWEL_FORMANTS["i"], voicing=0.0, frication=0.90,
-            fric_center=4400, fric_bw=2400),
+            fric_center=3900, fric_bw=4800),
     "f": _C(75, formants=VOWEL_FORMANTS["u"], voicing=0.0, frication=0.55,
             fric_center=2600, fric_bw=2400),
     "h": _C(65, formants=VOWEL_FORMANTS["a"], voicing=0.10, aspiration=0.75,
