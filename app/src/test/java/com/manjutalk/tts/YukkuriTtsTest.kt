@@ -234,13 +234,13 @@ class YukkuriTtsTest {
             speed = 0.8f, pitch = -2f, sr = 22050,
         )
         report("marisa frames=%d (python 313)".format(pm.frameCount))
-        assertEquals("フレーム数（まりさ）が Python 版と一致", 313, pm.frameCount)
+        assertEquals("フレーム数（まりさ）: kotlin=${pm.frameCount} python=313", 313, pm.frameCount)
         var sm = 0.0
         var cm = 0
         for (v in pm.f0) if (v > 0f) { sm += v; cm++ }
         val meanM = sm / cm
         report("marisa frames=%d f0mean=%.2f (python 313 / 130.08)".format(pm.frameCount, meanM))
-        assertTrue("まりさの F0 平均: $meanM", abs(meanM - 130.08) < 12.0)
+        assertTrue("まりさの F0 平均: kotlin=$meanM python=130.08", abs(meanM - 130.08) < 12.0)
     }
 
     @Test
