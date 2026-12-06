@@ -269,10 +269,25 @@ object Frontend {
                             vo = tgt.voicing
                             fr = tgt.frication * (0.75f + 0.25f * minOf(1f, frac / 0.12f))
                             cl = 0f
-                        } else {
+                        } else if (tgt.frication >= 0.5f) {
+                            // 破擦音（ち・つ など）：閉鎖 → バースト → 摩擦。
+                            // 摩擦が母音と重なったまま減衰すると「ジャリッ」
+                            // というノイズになるので、最後の 15% で切る。
                             val isBurst = frac > 0.55f
+                            val fall = minOf(1f, (1f - frac) / 0.15f)
                             vo = tgt.voicing
-                            fr = if (isBurst) tgt.frication else 0f
+                            fr = if (isBurst) tgt.frication * fall else 0f
+                            cl = if (!isBurst) tgt.closure * (1f - frac) else 0f
+                        } else {
+                            // 破裂音：閉鎖のあと 2〜5ms の短い衝撃（バースト）。
+                            // 20ms かけて徐々に立ち上げると衝撃にならず、
+                            // 「打点」が聞こえない。急峻に立ち上げてすぐ落とす。
+                            val isBurst = frac > 0.62f
+                            vo = tgt.voicing
+                            fr = if (isBurst) {
+                                val bf = (frac - 0.62f) / 0.38f
+                                tgt.frication * maxOf(0f, 1f - bf * 1.6f)
+                            } else 0f
                             cl = if (!isBurst) tgt.closure * (1f - frac) else 0f
                         }
                         val asp = tgt.aspiration * (0.4f + 0.6f * frac)
