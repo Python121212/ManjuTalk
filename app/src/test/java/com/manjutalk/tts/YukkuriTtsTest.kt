@@ -277,9 +277,11 @@ class YukkuriTtsTest {
      * 2048 点 DFT を全ビンで計算する。
      */
     private fun bandEnergyRatio(w: FloatArray, lo: Float, hi: Float, sr: Int = 22050): Double {
-        val n = 2048
-        if (w.size < n * 2) return 0.0
-        val start = w.size / 3
+        // 信号長に合わせて DFT 長を選ぶ（2048 固定だと短い区間で 0 になる）
+        var n = 2048
+        while (n > 256 && n > w.size) n /= 2
+        if (w.size < n) return 0.0
+        val start = (w.size - n) / 3
         val seg = DoubleArray(n)
         for (i in 0 until n) {
             val win = 0.5 - 0.5 * Math.cos(2.0 * Math.PI * i / (n - 1))
@@ -349,7 +351,7 @@ class YukkuriTtsTest {
             val head = wave.copyOfRange(0, minOf(wave.size, 1764))
             val ratio = bandEnergyRatio(head, 500f, 4000f)
             report("audible $vowel 500-4kHz=%.1f%%".format(ratio))
-            assertTrue("摩擦音が可聴帯域にほとんど無い（$vowel）: %.1f%%".format(ratio), ratio > 15.0)
+            assertTrue("摩擦音が可聴帯域にほとんど無い（$vowel）: %.1f%%".format(ratio), ratio > 20.0)
         }
     }
 
