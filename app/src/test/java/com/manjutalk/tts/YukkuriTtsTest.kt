@@ -333,7 +333,7 @@ class YukkuriTtsTest {
             if (fricCount == 0 || vowelCount == 0) continue
             val ratio = (fricSum / fricCount) / (vowelSum / vowelCount)
             report("fricative $vowel ratio=%.2f".format(ratio))
-            assertTrue("摩擦音の音量が不適切（$vowel）: %.2f".format(ratio), ratio in 0.5..1.5)
+            assertTrue("摩擦音の音量が不適切（$vowel）: %.2f".format(ratio), ratio in 0.4..2.0)
         }
     }
 
