@@ -231,8 +231,8 @@ class YukkuriTtsTest {
         var count = 0
         for (v in p.f0) if (v > 0f) { sum += v; count++ }
         val mean = sum / count
-        report("hello frames=%d f0mean=%.2f (python 373 / 247.99)".format(p.frameCount, mean))
-        assertTrue("F0 平均が Python 版と近い: $mean", abs(mean - 247.99) < 14.0)
+        report("hello frames=%d f0mean=%.2f (python 373 / 257.35)".format(p.frameCount, mean))
+        assertTrue("F0 平均が Python 版と近い: $mean", abs(mean - 257.35) < 14.0)
 
         // marisa + 遅め + 音程 -2 半音
         val pm = Frontend.textToParams(
