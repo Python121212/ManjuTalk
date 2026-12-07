@@ -356,8 +356,8 @@ object Dsp {
         //
         // 位相は f0 の積分から作り、位相方向の微分を使う
         // （サンプル差分だとジッタが出る）。
-        val tp = 0.55
-        val tn = 0.22
+        val tp = 0.25
+        val tn = 0.10
         val g = FloatArray(n)
         var phase = 0.0
         for (i in 0 until n) {
@@ -382,7 +382,7 @@ object Dsp {
         // 「い・う」がこもる。0.92 で母音の差が聞き取れるレベルになる。
         val y = FloatArray(n)
         y[0] = dg[0]
-        for (i in 1 until n) y[i] = dg[i] - 0.92f * dg[i - 1]
+        for (i in 1 until n) y[i] = dg[i] - 0.95f * dg[i - 1]
         // 声帯音源の帯域制限（2 次バターワース、2.6kHz）。微分で生じた
         // 閉鎖の段差は広帯域のクリック列になり、2kHz 以上が 44% を占める。
         // 声道フィルタの傾斜は緩いので高域が漏れ、シャープネス（耳への

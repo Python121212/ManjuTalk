@@ -433,7 +433,7 @@ def _glottal_wave(phase: np.ndarray, sr: int, f0: np.ndarray) -> np.ndarray:
     # 位相 0..1 を開大期(0.4)・閉鎖期(0.16)・開放期(残り) に分ける
     # 開大期・閉鎖期を長めに取ると、より滑らかで耳に優しい
     # （尖り度 4.8 → 3.5、ピーク/RMS 3.0 → 2.6）
-    tp, tn = 0.55, 0.22
+    tp, tn = 0.25, 0.10
     g = np.zeros(n)
     m1 = phase < tp
     m2 = (phase >= tp) & (phase < tp + tn)
@@ -449,7 +449,7 @@ def _glottal_wave(phase: np.ndarray, sr: int, f0: np.ndarray) -> np.ndarray:
     # 0.92 で 16.5% まで戻り、母音の差が聞き取れるようになる。
     y = np.empty_like(dg)
     y[0] = dg[0]
-    y[1:] = dg[1:] - 0.92 * dg[:-1]
+    y[1:] = dg[1:] - 0.95 * dg[:-1]
     # 声帯音源の帯域制限（2 次バターワース、2.6kHz）。
     # Rosenberg 波形を微分すると、閉鎖の段差が広帯域のクリック列になり
     # 2kHz 以上のエネルギーが 44% を占める。声道フィルタが落とすものの、
