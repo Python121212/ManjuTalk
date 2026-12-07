@@ -48,7 +48,7 @@ object Dsp {
     data class Formant(val freq: Float, val bw: Float, val amp: Float)
 
     val VOWEL_FORMANTS: Map<String, List<Formant>> = mapOf(
-        "a" to listOf(Formant(560f, 110f, 1.00f), Formant(1150f, 130f, 0.72f), Formant(2500f, 180f, 0.42f), Formant(3400f, 200f, 0.18f)),
+        "a" to listOf(Formant(280f, 400f, 1.00f), Formant(450f, 400f, 0.80f), Formant(1650f, 200f, 0.95f), Formant(2500f, 200f, 0.45f), Formant(3400f, 200f, 0.15f)),
         "i" to listOf(Formant(390f, 90f, 1.00f), Formant(1950f, 150f, 0.58f), Formant(2800f, 180f, 0.36f), Formant(3700f, 220f, 0.16f)),
         "u" to listOf(Formant(360f, 90f, 1.00f), Formant(1350f, 130f, 0.52f), Formant(2300f, 170f, 0.30f), Formant(3400f, 200f, 0.14f)),
         "e" to listOf(Formant(480f, 95f, 1.00f), Formant(1850f, 130f, 0.60f), Formant(2550f, 170f, 0.38f), Formant(3500f, 200f, 0.16f)),
@@ -184,7 +184,7 @@ object Dsp {
             // 応答に対して H1 +17dB / F2 -14dB / F3 -30dB も傾けており、
             // 「い」が「あ」より暗くなる母音の崩壊を起こしていた。
             val ref = maxOf(f, 60f) / 300f
-            val hSrc = 1f / (1f + Math.pow(ref.toDouble(), 1.0).toFloat()) *
+            val hSrc = 1f / (1f + Math.pow(ref.toDouble(), 1.4).toFloat()) *
                 Math.pow(ref.toDouble(), expo.toDouble()).toFloat()
             // 放射特性（唇での微分）。Python 実装と同じ 0.8 乗。
             // 1.0 乗（+6dB/oct）だと高域が強すぎ、シャープネスが上がる。
